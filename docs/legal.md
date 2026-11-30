@@ -32,6 +32,6 @@ These facts were checked on 2026-11-24.
 - **Spending records.** `app.spend_month` and `app.spend_reservation` hold account IDs and amounts, and no conversation content. They are kept until deleted, and no deletion schedule is configured. Deleting an account keeps them, under its ID.
 - **Uploaded documents.** They stay in the backend's memory for at most 30 minutes, and a restart deletes them.
 - **Chat messages.** They are not stored by the backend. They are sent to the model provider for each request.
-- **Logs.** The containers' logs, at most 30 MB each, never hold an email address or a token. They do hold property addresses that users typed: the ones that a fallback geocoder resolved or that none could find, and those in the URL of `GET /api/valuate`.
+- **Logs.** The service containers' logs, at most 30 MB each, never hold an email address or a token. They do hold property addresses that users typed: the ones on which a geocoder failed or that none could find, and those in the URL of `GET /api/valuate`. When the backend does not answer, the gateway's log holds the visitor's network address and the URL.
 
 Retention periods are the operator's decision.

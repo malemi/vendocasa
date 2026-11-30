@@ -71,7 +71,9 @@ case "$mode" in
       --exclude-table-data=omi.zones --exclude-table-data=omi.quotations \
       --exclude-table-data=omi.semester_import \
       --exclude-table-data=app.sign_in_link --exclude-table-data=app.session
-    find "$dir" -maxdepth 1 -name 'daily-*.dump' -mtime +14 -print -delete | sed 's/^/removed /'
+    # 14 days, less an hour: the run of the fourteenth day removes the dump, also when it
+    # starts some seconds earlier in the day than the run that wrote it.
+    find "$dir" -maxdepth 1 -name 'daily-*.dump' -mmin +$((14 * 1440 - 60)) -print -delete | sed 's/^/removed /'
     ;;
   on-change)
     dump on-change --data-only --table=omi.zones --table=omi.quotations --table=omi.semester_import

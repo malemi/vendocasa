@@ -43,7 +43,7 @@ The other errors send `detail` as a plain string:
 - **In English.** These answer in English:
   - an invalid `bbox` (`400`);
   - an owner's transaction update with no fields (`400`);
-  - a JSON body that cannot be parsed, such as one that is not UTF-8 (`400`);
+  - a JSON body that is not UTF-8, or is nested too deeply (`400`);
   - a method that the route does not have (`405`);
   - every `404`: an address, zone, semester or transaction that is not found.
 

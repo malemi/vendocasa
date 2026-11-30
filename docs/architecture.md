@@ -188,7 +188,7 @@ The agent operates as an Italian-speaking real estate consultant:
 4. Calls `enhanced_valuate_property` with the collected details, and explains the estimate
 5. Explains the importance of realistic pricing (avoid both underpricing and overpricing)
 6. Highlights the value of a good agent and provides practical advice (get 3 valuations, set realistic goals, verify track record)
-7. Lists the documents that a sale needs, and reviews the ones the owner uploads, agency contracts included
+7. Lists the documents that a sale needs, and reviews the ones the user uploads, agency contracts included
 
 ## Request Flow: Address Valuation
 

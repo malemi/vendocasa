@@ -43,7 +43,7 @@ cd backend && .venv/bin/python -m scripts.import_omi
 
 ## Data
 
-The OMI archives are downloaded by hand from the Agenzia delle Entrate, with SPID, and are never committed. The importer reads three KML layouts, UTF-8 and Latin-1 files, repairs invalid geometries, and publishes each semester whole or not at all. See [data sources](docs/data-sources.md) and [the data pipeline](docs/data-pipeline.md).
+The OMI archives are downloaded by hand from the Agenzia delle Entrate, with SPID, and are never committed. The importer reads three KML layouts, UTF-8 and Latin-1 files, repairs invalid geometries, and publishes each semester in one transaction. See [data sources](docs/data-sources.md) and [the data pipeline](docs/data-pipeline.md).
 
 ## Documentation
 

@@ -17,7 +17,7 @@ Scope: Current repository state, unresolved verification limits, and immediate n
 - **Branch `self-host`** carries that work and the open product, and its CI passes. It is not deployed.
   - Sign-in is in the backend: links, sessions and email limits in PostgreSQL, and the email over SMTP.
   - Model and paid geocoding calls are charged against the caps in a PostgreSQL ledger.
-  - Imports publish whole semesters with completion records.
+  - Imports publish each semester in one transaction, with a completion record.
   - The deployment is one Docker Compose project: the database, the backend and a web gateway ([deployment](deployment.md)).
 - **Rehearsal.** The production definition runs on loopback as the project `vendocasa-rehearsal`. It passed the browser journeys, the deployment checks under production limits, the import of a synthetic semester, the dumps with a restore, and the searches for secrets, tokens, addresses and tax codes.
 - **Nothing is public on the new stack.** On 2026-11-30 Vercel still served the earlier site, and Railway answered that the earlier backend's application does not exist. Only the operator can close them for good.

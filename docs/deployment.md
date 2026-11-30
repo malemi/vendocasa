@@ -1,6 +1,6 @@
 # Deployment Guide
 
-VendoCasa runs on one server that the operator runs: the database, the backend and the site. Nothing of it runs elsewhere. It calls four kinds of outside service: the model provider, the mail account's SMTP server, the public geocoders, and DNS.
+VendoCasa runs on one server that the operator runs: the database, the backend and the site. Nothing of it runs elsewhere. It calls these outside services: the model provider, the mail account's SMTP server, the public geocoders, DNS, and GitHub when the disposable-domain list is refreshed.
 
 ## Production architecture
 
@@ -91,7 +91,7 @@ Validate with `deploy/compose.sh vendocasa-live config -q`. Plain `config` print
 | `AGENT_MAX_MESSAGE_CHARS` | `4000` | Characters per message |
 | `AGENT_MAX_ATTACHMENT_BYTES` | `15728640` | Attachment bytes per chat request |
 
-On the server the backend receives only `DATABASE_URL`, `ANTHROPIC_API_KEY`, `OWNER_EMAIL` and the `SMTP_*` values (`backend.env`), and `PUBLIC_URL` and `CORS_ORIGINS` (`deploy/compose.yaml`). Every other variable has its default there; to change one, add it under `environment` of the `backend` service, because `make_secrets.py` rewrites `backend.env`.
+On the server the backend receives only `DATABASE_URL`, `ANTHROPIC_API_KEY`, `OWNER_EMAIL` and the `SMTP_*` values (`backend.env`), and `PUBLIC_URL` and `CORS_ORIGINS` (`deploy/compose.yaml`). Every other variable has its default there. To change one that is not secret, add it under `environment` of the `backend` service, in a commit: an uncommitted change makes `build.sh` refuse to reuse the images. The Google key has no place on the server yet.
 
 A restart resets the request counters and deletes uploads. Spending, sessions and the email limits survive it. A sweep runs at startup and every five minutes, and settles at its full amount any reservation open for more than 15 minutes. Another runs hourly, and deletes sign-in links older than a day and sessions expired for more than a week.
 
