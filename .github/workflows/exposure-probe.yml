@@ -1,8 +1,7 @@
 # Probe the server deployment from outside the server: a GitHub-hosted runner
 # checks named ports and public routes of the given hostname. Run it by hand
 # after a deploy: gh workflow run exposure-probe.yml -f hostname=<hostname>
-# It sends no credential and changes nothing. Other services on the same
-# server (for example SSH) are recorded, not judged.
+# It sends no credential and changes nothing, and it judges only this deployment.
 name: Exposure probe
 
 on:
@@ -37,15 +36,6 @@ jobs:
             fi
           done
           exit $failed
-      - name: Other open ports, recorded only
-        run: |
-          for port in 22 18443 18444; do
-            if timeout 6 bash -c "exec 3<>/dev/tcp/$HOST/$port" 2>/dev/null; then
-              echo "open   $port (another service)"
-            else
-              echo "closed $port"
-            fi
-          done
       - name: HTTPS serves the site, HTTP redirects to it
         run: |
           set -eu

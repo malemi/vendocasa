@@ -3,25 +3,24 @@
 ## Base URL
 
 - Local development: `http://localhost:8000`
-- Production: the Railway backend URL, which the frontend reads from `VITE_API_URL`.
+- Production: the site's own origin. The web gateway routes `/api` to the backend (`deploy/gateway.Caddyfile`).
 
 ## Authentication
 
-Every route under `/api/` except `GET /api/health` requires a signed-in account:
+Every route under `/api/` requires a signed-in account, except `GET /api/health` and the two sign-in routes:
 
 ```
-Authorization: Bearer <Supabase Auth access token>
+Authorization: Bearer <session token>
 ```
 
-The frontend obtains the token through Supabase Auth email sign-in links (`@supabase/supabase-js`). The backend verifies it before reading the request body (`backend/app/auth.py`):
-- signature, expiry, issuer `<SUPABASE_URL>/auth/v1` and audience `authenticated`;
-- the algorithm from `SUPABASE_JWT_ALGORITHM`, never from the token header, using the project's JWKS or the HS256 secret;
-- not an anonymous user;
-- an email whose domain is not on the disposable-domain list.
+A user signs in with a link emailed to their address (`POST /api/auth/link`, then `POST /api/auth/verify`). There are no passwords, and a new address registers with the same link. The session is looked up in PostgreSQL before the request body is read (`backend/app/auth.py`):
+- an unknown, expired or signed-out session is refused, and so is every request while the session store is unreachable;
+- a session is renewed while it is used. It ends after `SESSION_IDLE_DAYS` (30) without use, and `SESSION_MAX_DAYS` (180) after sign-in;
+- an account whose email domain is on the disposable-domain list is refused on every call.
 
-Cookies, CORS and forwarding headers grant nothing.
+Link and session tokens are 256-bit random values. Only their SHA-256 hashes are stored. Cookies, CORS and forwarding headers grant nothing.
 
-The **owner** is the account whose token subject equals `OWNER_USER_ID`. Only the owner may write transaction records and use the `/api/admin/` routes.
+The **owner** is the account whose address equals `OWNER_EMAIL`. Only the owner may write transaction records and use the `/api/admin/` routes.
 
 ## CORS
 
@@ -51,10 +50,14 @@ The frontend shows a plain-string detail as it is.
 | Code | Status | When |
 |------|--------|------|
 | `not_authenticated` | 401 | No bearer token |
-| `session_expired` | 401 | The token has expired |
-| `invalid_token` | 401 | Bad signature, issuer, audience or claims, or an anonymous user |
-| `disposable_email` | 403 | The account's email domain is a disposable-address domain |
-| `auth_unavailable` | 503 | Identity configuration or the domain list is unavailable |
+| `session_expired` | 401 | The session has ended |
+| `invalid_token` | 401 | The session is unknown or was signed out |
+| `disposable_email` | 403 | The address's domain is a disposable-address domain |
+| `auth_unavailable` | 503 | The database, the domain list or the mail configuration is unavailable |
+| `invalid_email` | 400 | The address given for a sign-in link is not usable |
+| `sign_in_limited` | 429 | A limit on sign-in emails or attempts; `Retry-After` gives the seconds to wait |
+| `sign_in_email_failed` | 503 | The sign-in email was not delivered, or may not have been |
+| `invalid_link` | 400 | The sign-in link is unknown, used or expired |
 | `owner_only` | 403 | An owner-only route called by another account |
 | `rate_limited` | 429 | A per-account or per-IP request limit; `Retry-After` gives the seconds to wait |
 | `daily_limit` | 503 | The service-wide daily model-call ceiling |
@@ -70,7 +73,7 @@ The frontend shows a plain-string detail as it is.
 | `history_limit` | 400 | The conversation is over `AGENT_MAX_HISTORY_MESSAGES` messages |
 | `model_refusal` | — | Sent as an SSE `error` event when the model declines |
 
-Request bodies are limited before parsing (`backend/app/middleware.py`): 1 MiB for `/api/chat`, 6 MiB for `/api/documents/upload`, 64 KiB elsewhere. Validation errors keep FastAPI's `422` format. A refused non-finite number (`NaN`, `Infinity`) is echoed in `input` as a string, because it is not valid JSON.
+Request bodies are limited before parsing (`backend/app/middleware.py`): 1 MiB for `/api/chat`, 6 MiB for `/api/documents/upload`, 4 KiB for the two sign-in routes, 64 KiB elsewhere. Validation errors keep FastAPI's `422` format without `input`: the value that the client sent is neither returned nor logged.
 
 ## Spending caps
 
@@ -83,6 +86,20 @@ Every paid provider call is charged to the requesting account, in a PostgreSQL l
 - **Overrun.** If a call's actual cost exceeds its reservation, the price table or the token count is wrong. The cost is still recorded in full, and paid calls are switched off until the owner turns them on again. If switching them off fails, the error is logged and paid calls stay on.
 
 ## Endpoints
+
+### POST /api/auth/link
+
+Public. Body `{"email": "..."}`. Emails a sign-in link and answers `202` with `{"status": "sent"}`, the same for a new and a known address. The address is used in one canonical form: ASCII, trimmed, lower-case. The link opens `PUBLIC_URL` with a single-use token in the fragment, lives `SIGN_IN_LINK_MINUTES` (60) and works in any browser.
+
+Limits, each refused with `sign_in_limited`: per client address, `SIGN_IN_REQUESTS_PER_IP_PER_HOUR` (5, in memory); per address, one a minute and `SIGN_IN_EMAILS_PER_ADDRESS_PER_HOUR` (5); in total, `SIGN_IN_EMAILS_PER_HOUR` (20). The last two are counted in the database and survive a restart. An email that certainly did not leave counts for nothing.
+
+### POST /api/auth/verify
+
+Public. Body `{"token": "..."}`. Exchanges a link's token, once, for a session, and creates the account when the address has none: `{"token": "...", "account": {"id": "...", "email": "..."}}`. At most `SIGN_IN_ATTEMPTS_PER_IP` (30) attempts per client address every five minutes.
+
+### POST /api/auth/sign-out
+
+Ends this session on the server: `204`. The account's other sessions stay valid. It has a limit of its own (`ROUTE_REQUESTS_PER_MINUTE`), so other calls never keep a session from being ended.
 
 ### POST /api/chat
 

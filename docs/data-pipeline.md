@@ -2,30 +2,37 @@
 
 ## Data Directory Layout
 
+On the server, the operator's archives are in `~/vendocasa-data/omi/`, a private folder outside the repository that the import service reads. In development, `DATA_DIR` names the folder (`./data`, relative to `backend/`, by default).
+
 ```
-backend/data/                           # DATA_DIR: ./data, relative to backend/
-+-- QIP1337269_LMAMRA70L29F839Z.zip    # Each zip contains:
-+-- QIP1337270_LMAMRA70L29F839Z.zip    #   - 2 CSVs (VALORI + ZONE)
-+-- ...                                 #   - ~7,900 KML files (one per municipality)
-+-- QIP1337298_LMAMRA70L29F839Z.zip
+~/vendocasa-data/omi/
++-- omi_2026_1.zip         # Each zip contains:
++-- ...                    #   - 2 CSVs (VALORI + ZONE)
+                           #   - ~7,900 KML files (one per municipality)
 ```
 
-25 zip files covering 23 semesters from 2010_S2 to 2025_S1, total ~2.4 GB. Some semesters appear in more than one zip. Archives with identical content are imported once; if a semester's archives differ, that semester fails and is not imported (`scripts/import_omi.py`).
+A folder may hold several semesters. Archives with identical content are imported once; if a semester's archives differ, that semester fails and is not imported (`scripts/import_omi.py`).
 
 ## Zip File Naming
 
-Convention from the Agenzia: `QIP[progressive]_[CodiceFiscale].zip`
+Convention from the Agenzia: `QIP[progressive]_[CodiceFiscale].zip`. The name carries the tax code of the person who downloaded the archive, and the importer writes the file's name into the completion record and the log. So the archive is renamed on arrival to `omi_<year>_<semester>.zip`, such as `omi_2026_1.zip`, and `deploy/import.sh` refuses any other name.
 
-The zip filename does NOT encode the semester. The semester is determined from the files inside:
+The importer never reads the semester from the file's name, but from the files inside:
 - CSV filenames: `QI_[YYYY][S]_VALORI.csv` where YYYY=year, S=1 or 2
 - KML `<Document><name>`: contains `Anno/Semestre YYYY/S`
 
 ## Import Flow
 
-The unified import script (`backend/scripts/import_omi.py`) orchestrates the entire pipeline. Run from the `backend/` directory:
+The unified import script (`backend/scripts/import_omi.py`) orchestrates the entire pipeline. On the server it runs in the `import` service, which reads the archives read-only and reaches only the database:
 
 ```bash
-cd backend
+deploy/import.sh vendocasa-live             # imports, then validates what the database holds
+deploy/backup.sh vendocasa-live on-change   # dumps the OMI data
+```
+
+In development, from the `backend/` directory:
+
+```bash
 python -m scripts.import_omi           # reads DATA_DIR and DATABASE_URL from .env
 python -m scripts.import_omi --reset   # empty OMI zones, quotations and completion records first
 python -m scripts.validate_semesters   # read-only report on the loaded semesters
@@ -68,13 +75,13 @@ discover_and_import_all(DATA_DIR, DATABASE_URL)
     +-- 7. Post-import: VACUUM ANALYZE
 ```
 
-A failed semester is logged with its reason, and every rejected zone row with its file, zone and error. The script exits with status 1 when any semester failed.
+A failed semester is logged with its reason, and every rejected zone row with its file, zone and error. The script exits with status 1 when any semester failed, or when it could not tell an archive's semester.
 
 ## Completion records
 
 `omi.semester_import` holds one row per complete semester. The API, the agent tools and `/api/semesters` use only these semesters, explicitly requested ones included.
 
-Some zones in the quotation CSVs have no KML perimeter. Their quotations are legitimate and are counted as `quotations_without_zone`, not failed. Migration 0005 backfilled records for the semesters loaded before it existed. A loaded semester passes when it has zones and quotations and every geometry is valid. For those semesters, `quotations_without_zone` also counts zone rows that the old importer lost after an insert error; a re-import from the archive tells the two apart. `scripts/validate_semesters.py` prints the same report read-only, and exits with status 1 when the latest loaded semester fails.
+Some zones in the quotation CSVs have no KML perimeter. Their quotations are legitimate and are counted as `quotations_without_zone`, not failed. A loaded semester passes when it has zones and quotations and every geometry is valid. Migration 0005 writes a record for any semester that was loaded before it, with the same test. `scripts/validate_semesters.py` prints the same report read-only, and exits with status 1 when the latest loaded semester fails.
 
 ## Semester Detection
 
@@ -100,7 +107,7 @@ semester = f"{match.group(1)}_S{match.group(2)}"
 1. **Skip title line** -- first line is descriptive text, not headers. Use `skiprows=1` with pandas
 2. **Encoding fallback** -- try UTF-8 first, fall back to Latin-1 if decode fails (some older semesters use ISO-8859-1)
 3. **Read as `dtype=str`** -- parse all columns as strings initially to avoid float coercion on integer codes
-4. **Strip whitespace** -- all string fields get `.str.strip()`
+4. **Strip whitespace** -- every text column gets `.str.strip()`, in both CSVs
 5. **Decimal separators** -- replace comma with period in numeric fields: `str.replace(",", ".")`
 6. **Spurious quotes** -- `Zona_Descr` field has wrapping single quotes: strip them
 7. **Empty trailing column** -- rows end with `;` creating an extra column; drop it
@@ -208,20 +215,20 @@ VACUUM ANALYZE omi.quotations;
 
 This updates query planner statistics and reclaims dead tuple space.
 
-## Production Stats
+## Reference figures
 
-Full import (23 semesters, 2010_S2 to 2025_S1):
+A full import of 23 semesters (2010_S2 to 2025_S1), on an Apple Silicon machine:
 - ~620,000 zone polygons
 - ~3,750,000 quotation rows
-- Import time: ~45 minutes on Apple Silicon
+- ~45 minutes
 
 ## Semiannual Update Workflow
 
 Every 6 months when new OMI data is published:
 
-1. Log in to the Agenzia delle Entrate portal with SPID
-2. Download the new semester's zip file
-3. Drop it into the data directory (configured via `DATA_DIR` in `.env`)
-4. Run: `cd backend && python -m scripts.import_omi`
-5. The script imports semesters that have no completion record, and skips complete ones
-6. The new semester becomes the latest complete one for valuations once its transaction commits
+1. Log in to the Agenzia delle Entrate portal with SPID, and download the new semester (see [data sources](data-sources.md))
+2. Rename the zip file to `omi_<year>_<semester>.zip`, so that its name carries no tax code, and put it in `~/vendocasa-data/omi/`
+3. Run `deploy/import.sh vendocasa-live`. It refuses below 4 GiB of free disk
+4. The script imports semesters that have no completion record, and skips complete ones
+5. The new semester becomes the latest complete one for valuations once its transaction commits
+6. Run `deploy/backup.sh vendocasa-live on-change`

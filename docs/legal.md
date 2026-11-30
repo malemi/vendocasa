@@ -9,8 +9,8 @@ VendoCasa is an open product: anyone can register and receive the valuation info
 ## OMI quotation CSVs
 
 - **Source:** downloadable from the Agenzia delle Entrate portal after SPID authentication.
-- **License:** no explicit open license is attached to the download. As public administration data, the quotations are arguably covered by the open-by-default principle of art. 52 of the Codice dell'Amministrazione Digitale (D.Lgs. 82/2005).
-- **Attribution:** cite the source as "Agenzia delle Entrate -- OMI". The landing page and its footer do; the chat cards do not.
+- **License:** the Agenzia states that the services for consulting and using the OMI databases are available under CC BY 4.0 ([Forniture dati OMI](https://www.agenziaentrate.gov.it/portale/schede/fabbricatiterreni/omi/forniture-dati-omi), page updated 2026-10-05, read on 2026-11-30).
+- **Attribution:** the same page requires citing the owner of the data as "Agenzia delle Entrate – OMI". The landing page and its footer cite the source; the chat cards do not.
 
 ## Declared transaction values
 
@@ -26,8 +26,10 @@ These facts were checked on 2026-11-24.
 
 ## Personal data the service keeps
 
-- **Account emails.** They are stored by the identity service, Supabase Auth, for as long as the account exists.
-- **Spending records.** `app.spend_month` and `app.spend_reservation` hold account IDs and amounts, and no conversation content. They are kept until deleted, and no deletion schedule is configured.
+- **Account emails.** They are stored in `app.account` for as long as the account exists. The operator deletes an account with `scripts/accounts.py`.
+- **Sign-in links.** `app.sign_in_link` holds the address a link was asked for, also when nobody opened it, and is emptied of rows older than a day.
+- **Sessions.** `app.session` holds no address; expired sessions are deleted after a week.
+- **Spending records.** `app.spend_month` and `app.spend_reservation` hold account IDs and amounts, and no conversation content. They are kept until deleted, and no deletion schedule is configured. Deleting an account keeps them, under its ID.
 - **Uploaded documents.** They stay in the backend's memory for at most 30 minutes, and a restart deletes them.
 - **Chat messages.** They are not stored by the backend. They are sent to the model provider for each request.
 

@@ -9,11 +9,20 @@ Two types of data are available:
 1. **OMI Quotations** -- expert-assessed EUR/m2 price ranges by zone, property type, and conservation state. Published as downloadable CSVs + KML zone polygons.
 2. **Declared Transaction Values** -- actual prices paid in individual sales. Accessible only through a SPID-gated web viewer (no API, no export).
 
+## Acquisition
+
+The owner of the service downloads the archives by hand, signed in to the Agenzia's portal with SPID. The Agenzia's pages, read on 2026-11-30, say:
+- perimeters can be requested for the whole national territory ([Forniture dati OMI](https://www.agenziaentrate.gov.it/portale/schede/fabbricatiterreni/omi/forniture-dati-omi), page updated 2026-10-05);
+- the latest published semester is the first of 2026 ([Quotazioni immobiliari](https://www.agenziaentrate.gov.it/portale/web/guest/schede/fabbricatiterreni/omi/banche-dati/quotazioni-immobiliari), page updated 2026-10-15);
+- the databases are available under CC BY 4.0, with the attribution "Agenzia delle Entrate – OMI" (see [legal](legal.md)).
+
+Earlier archives held the quotations and the perimeters together, about 100 MB a semester. The portal's public pages do not say that one request covers both.
+
 ## Quotation CSVs
 
 ### VALORI CSV (Quotations)
 
-Filename pattern: `QI_[RequestID]_VALORI.csv` (inside zip files named `QIP[ID]_[CF].zip`)
+Filename pattern: `QI_[RequestID]_VALORI.csv` (inside zip files named `QIP[ID]_[CF].zip`, where CF is the tax code of the person who downloaded them)
 
 - Delimiter: semicolon (`;`)
 - Encoding: UTF-8 (some older semesters use Latin-1/ISO-8859-1 -- the import script auto-detects)

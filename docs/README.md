@@ -19,4 +19,4 @@ Scope: Routing index for VendoCasa's durable system, valuation, data, deployment
 Dated work briefs belong in `briefs/` and execution plans in `execution-plans/`. Like the earlier private working files in `brief/` and `plans/`, they are internal working documents: kept on disk, ignored by git, and not published. Test-audit decision records belong in `test-audits/`.
 
 - [Test audit 2026-11-25](test-audits/2026-11-25-open-product.md): keep, rewrite, merge and retire decisions for the backend tests in the open-product workstream, and the evidence from real services.
-- [Test audit 2026-11-30](test-audits/2026-11-30-everything-on-this-server.md): decisions for the tests that Supabase's removal changes or ends, and the evidence for the new sign-in tests.
+- [Test audit 2026-11-30](test-audits/2026-11-30-everything-on-this-server.md): decisions for the tests that the server's own sign-in changes or ends, and the evidence for the new ones.

@@ -1,59 +1,83 @@
 # Deployment Guide
 
-## Production Architecture
+VendoCasa runs on one server that the operator runs: the database, the backend and the site. Nothing of it runs elsewhere. It calls four kinds of outside service: the model provider, the mail account's SMTP server, the public geocoders, and DNS.
+
+## Production architecture
 
 ```
-Vercel (frontend) --> Railway (backend) --> Supabase (PostgreSQL + PostGIS)
-        |                    |          --> Anthropic API (Claude Sonnet 5.5)
-        +--> Supabase Auth <-+ (the backend verifies its access tokens)
+visitor -- HTTPS --> host Caddy --> web gateway (Caddy) -- /api --> backend (FastAPI) --> PostgreSQL + PostGIS
+                                    the built frontend              |
+                                                                    +--> Anthropic API (Claude Sonnet 5.5)
+                                                                    +--> geocoders
+                                                                    +--> SMTP server (sign-in links)
 ```
 
-The browser signs in with Supabase Auth email links and calls the backend directly (`VITE_API_URL`) with the session's access token.
+`deploy/compose.yaml` is one Docker Compose project, called `vendocasa-live` in production (a plain `docker compose` in a directory called `vendocasa` must not address it):
 
-## Supabase
+| Service | Image | Networks | Published | Limits |
+|---|---|---|---|---|
+| `db` | `deploy/db.Dockerfile`: the official PostgreSQL 17 image with PostGIS | `data` | none | 1 GiB, 256 processes |
+| `backend` | the root `Dockerfile` | `data`, `edge` | none | 768 MiB, 128 processes |
+| `web` | `deploy/web.Dockerfile`: the built frontend and Caddy | `edge` | `127.0.0.1:8094` | 128 MiB, 64 processes |
+| `import` | the backend image, run by hand | `data` | none | 3 GiB, 128 processes |
 
-### Database
+- **Networks.** `data` is internal, with no route out. `edge` reaches the internet, on a fixed subnet, so that the gateway can trust exactly one proxy address.
+- **Hardening.** Every service runs unprivileged, with a read-only root, no capabilities, no privilege escalation, and `json-file` logs capped at 10 MB in three files.
+- **One worker.** The upload store and the request limits live in process memory, so the backend runs one uvicorn worker. The spending ledger, the sessions and the sign-in email limits are in PostgreSQL.
+- **Client addresses.** The host Caddy trusts no proxy, so it replaces any `X-Forwarded-For` a visitor sends. The gateway trusts only the `edge` gateway address and replaces the header with the one address the host Caddy observed (`deploy/gateway.Caddyfile`). Per-address limits therefore see the visitor.
+- **No HTTP path reaches the database.** Only the gateway publishes a port, on loopback, and it serves the frontend and `/api`.
 
-- **PostGIS.** Enable it with `CREATE EXTENSION postgis;`.
-- **Connection string.** Settings > Database > Connection String. Use the **Session Pooler**, not the direct connection, on IPv4-only networks. Prefix it with `postgresql+psycopg://` for SQLAlchemy.
-- **Schema.** The schema is managed by Alembic (`backend/migrations/`). Apply migrations from `backend/` before deploying a build that needs them:
+## Database
 
-  ```bash
-  DATABASE_URL="postgresql+psycopg://..." .venv/bin/alembic upgrade head
-  ```
+`deploy/db/10-vendocasa.sh` runs once on an empty volume. It creates the role `vendocasa`, which is not a superuser, its database, and the `postgis` extension. The backend, the migrations and the import connect as that role. The superuser is used only inside the container, for dumps and checks.
 
-  Alembic's version table is `app.alembic_version`. The migrations are additive. Migration 0005 prints a validation line per loaded semester; see [the data pipeline](data-pipeline.md).
-- **Schemas exposed to clients.** Application state (`app`) and OMI data (`omi`) are reachable only through the backend. The migrations revoke every privilege on both schemas, and on their objects, from `anon`, `authenticated` and `PUBLIC`. Keep both schemas out of the Data API's exposed schemas.
+The schema is managed by Alembic (`backend/migrations/`), with its version table in `app.alembic_version`:
 
-### Auth
+```bash
+deploy/compose.sh vendocasa-live run --rm --no-deps -T backend alembic upgrade head
+```
 
-These settings are configured on the project, through the dashboard or the management API:
-- email provider only, with email confirmation required; anonymous, phone and OAuth sign-in disabled;
-- site URL and redirect URLs: the Vercel frontend URL;
-- custom SMTP. Without it, Supabase sends sign-in emails only to the project's team members, at a very low rate. The auth email rate limit is set explicitly;
-- the before-user-created hook: `pg-functions://postgres/app/before_user_created`, created by migration 0003, which refuses disposable email domains. Configure it after the migration has run.
+The server runs with `log_error_verbosity=terse`, so a refused row, and the account address in it, never reaches the log.
 
-The backend refuses disposable-domain accounts on its own as well, so a missing hook never yields a usable account. Refresh the domain list with `python -m scripts.refresh_disposable_domains`.
+### Importing OMI data
 
-## Railway (Backend)
+The operator downloads the archives with SPID and puts them in `~/vendocasa-data/omi/`, a private folder outside the repository. An archive's own name carries a tax code, so each one is renamed to `omi_<year>_<semester>.zip`, such as `omi_2026_1.zip`; the semester that counts is the one inside it. Then:
 
-`railway.toml` builds the root `Dockerfile`. It installs the hashed lock `backend/requirements.lock` and starts one uvicorn worker (`--workers 1`). The in-process upload store and request limits depend on a single worker. The spending ledger is in PostgreSQL and does not.
+```bash
+deploy/import.sh vendocasa-live
+deploy/backup.sh vendocasa-live on-change
+```
 
-### Environment variables
+`import.sh` refuses any other file name and less than 4 GiB of free disk, runs the `import` service, validates what the database holds, and fails when an archive has no completion record. The service reads the folder read-only, extracts under `~/vendocasa-data/import-work-<project>/`, and reaches only the database. See [the data pipeline](data-pipeline.md).
+
+## Secrets and configuration
+
+Secrets are files of mode 0600 under `~/.config/vendocasa/`, never in the repository, an image or a command line.
+
+1. `python3 deploy/configure.py`, in a terminal on the server, asks the operator for the Anthropic key, the mail account with its password (for Gmail, an app password) and the owner's address. It checks the mail login and the key before it writes `secrets.env`.
+2. `deploy/make_secrets.py --production --hostname <hostname>` generates the database passwords once and writes each service's environment file, `compose.env` and the host site. The database keeps the passwords it was created with, so the tool never makes new ones in their place.
+
+Validate with `deploy/compose.sh vendocasa-live config -q`. Plain `config` prints the secrets.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `DATABASE_URL` | local | Supabase connection string (`postgresql+psycopg://...`) |
+| `DATABASE_URL` | local | PostgreSQL connection (`postgresql+psycopg://...`) |
 | `ANTHROPIC_API_KEY` | *(required)* | The backend refuses to start without it; it is logged only as present or absent |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Model ID; must have prices in `backend/app/services/pricing.py`, or paid calls refuse |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Any other value refuses startup, so the key cannot be redirected |
-| `SUPABASE_URL` | *(required for access)* | Project URL, e.g. `https://<ref>.supabase.co`. Without it every protected route refuses with 503 |
-| `SUPABASE_JWT_ALGORITHM` | `ES256` | The accepted token algorithm. `HS256` uses `SUPABASE_JWT_SECRET`; others use the project's JWKS |
-| `SUPABASE_JWT_SECRET` | | The legacy shared secret, only for `HS256` |
-| `OWNER_USER_ID` | | Token subject of the owner account |
+| `PUBLIC_URL` | *(required for sign-in)* | The site's origin, which the sign-in link opens. `https`, or `http` on loopback only |
+| `SMTP_HOST`, `SMTP_PORT` | none, `587` | The mail server |
+| `SMTP_SECURITY` | `starttls` | `starttls` or `tls`, both with a checked certificate. `none` only with a `PUBLIC_URL` on loopback, for a mail catcher |
+| `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SENDER` | | The mail account and the sender. Without `PUBLIC_URL`, `SMTP_HOST` or `SMTP_SENDER`, sign-in answers `503` |
+| `OWNER_EMAIL` | | The owner's address. An unusable address refuses startup |
+| `SIGN_IN_EMAILS_PER_HOUR` | `20` | Sign-in emails in total: at most 480 a day, inside a consumer Gmail account's 500 |
+| `SIGN_IN_EMAILS_PER_ADDRESS_PER_HOUR` | `5` | Per address, besides one a minute (`SIGN_IN_EMAIL_INTERVAL_SECONDS`) |
+| `SIGN_IN_REQUESTS_PER_IP_PER_HOUR` / `SIGN_IN_ATTEMPTS_PER_IP` | `5` / `30` | Link requests an hour and link uses every five minutes, per client address |
+| `SIGN_IN_LINK_MINUTES` | `60` | A link's life; less refuses startup, because the limits count an hour |
+| `SESSION_IDLE_DAYS` / `SESSION_MAX_DAYS` | `30` / `180` | A session's end after its last use, and after sign-in |
 | `ACCOUNT_MONTHLY_CAP_USD` | `1.0` | Spending cap per account per calendar month (UTC) |
 | `GLOBAL_MONTHLY_CAP_USD` | `100.0` | Spending cap for all accounts together per calendar month |
-| `CORS_ORIGINS` | `http://localhost:5173` | The Vercel frontend URL |
+| `CORS_ORIGINS` | `http://localhost:5173` | The site's origin; the frontend calls `/api` on its own origin |
 | `GOOGLE_GEOCODING_API_KEY` | | Optional; each Google request is charged to the requesting account |
 | `ENABLE_API_DOCS` | `false` | Serves `/docs`, `/redoc` and `/openapi.json` when `true` |
 | `RATE_LIMIT_PER_MINUTE` / `RATE_LIMIT_PER_DAY` | `5` / `50` | Chat, upload and direct valuations, per account and per IP independently |
@@ -66,7 +90,19 @@ The backend refuses disposable-domain accounts on its own as well, so a missing 
 | `AGENT_MAX_MESSAGE_CHARS` | `4000` | Characters per message |
 | `AGENT_MAX_ATTACHMENT_BYTES` | `15728640` | Attachment bytes per chat request |
 
-Request counters and uploads live in process memory, and a restart resets them. Spending survives restarts. A sweep runs at startup and every five minutes, and settles at its full amount any reservation open for more than 15 minutes. A reservation left open by a crash is therefore settled between 15 and 20 minutes after it opened.
+A restart resets the request counters and deletes uploads. Spending, sessions and the email limits survive it. A sweep runs at startup and every five minutes, and settles at its full amount any reservation open for more than 15 minutes. Another runs hourly, and deletes sign-in links older than a day and sessions expired for more than a week.
+
+### Sign-in emails: what the limits leave open
+
+Several client addresses together can use up the hour's total and stop sign-in until the hour passes. One mailbox can receive up to that total, through `+tag` or dot variants of its address. The disposable-domain list, refreshed with `python -m scripts.refresh_disposable_domains`, does not catch those variants, catch-all domains or domains newer than it.
+
+### Accounts
+
+```bash
+deploy/compose.sh vendocasa-live run --rm --no-deps -T backend python -m scripts.accounts list
+```
+
+`sign-out --email` ends an account's sessions and `delete --email` deletes the account; its spending stays in the ledger. `session --email` opens a session without an email, for checks, and prints a credential.
 
 ### Paid-call switch and owner routes
 
@@ -77,92 +113,74 @@ Paid calls start switched off; this is migration 0004. The owner turns them on w
 Real-provider runs made outside the application, such as a cost measurement, spend from the same provider account. Record each one in the ledger of the month it happened in, so the month's global total stays true:
 
 ```bash
-cd backend && DATABASE_URL="postgresql+psycopg://..." .venv/bin/python -m scripts.record_external_spend --usd 0.42 --month 2026-11 --note "cost measurement"
+deploy/compose.sh vendocasa-live run --rm --no-deps -T backend python -m scripts.record_external_spend --usd 0.42 --month 2026-11 --note "cost measurement"
 ```
 
 The amount is charged to the scope `external` and to `global`, as an already-settled reservation.
 
-### Health check
+## Deploying
 
-`GET /api/health` returns `{"status": "ok"}`, and Railway uses it (`railway.toml`).
+Production runs from a worktree of `main` of its own, never from a development checkout.
 
-## Vercel (Frontend)
+1. **Images.** `deploy/build.sh vendocasa-live <db|backend|web>` reuses an image whose inputs equal HEAD's, and otherwise builds one on Docker's default builder. `--reuse-only` never builds: production then runs exactly the bytes that were rehearsed. A build refuses below 5 GiB of free disk. Nothing else builds: Compose fails when an image is missing. Other projects on the server use the same builder, so its cache is never pruned as a whole.
+2. **Start.** `deploy/compose.sh vendocasa-live up -d --wait db`, then the migrations and the import, then `up -d --wait`.
+3. **Read back.** `deploy/readback.sh vendocasa-live` prints each container's image and its ID, the hardening, the database roles, the effective non-secret settings and the published ports.
+4. **Host proxy.** The rendered site, `~/.config/vendocasa/vendocasa-live/host-site.caddy`, is installed as `/etc/caddy/vendocasa.caddy` and imported by `/etc/caddy/Caddyfile`. Keep a backup, run `caddy validate`, then reload once. Other sites on the host share that Caddy, and a reload closes their open WebSocket connections.
+5. **Check.** `deploy/check_deployment.py --project vendocasa-live --base-url https://<hostname> --account-domain <domain>` checks access, sessions and client identity, on a backend that has just started, because it uses up the limits of its own loopback addresses. `deploy/search_absent.py vendocasa-live` searches the container logs, the dumps and the stored rows for tokens, addresses and tax codes, and `deploy/scan_evidence.py vendocasa-live <path>` searches kept files for the secrets. The workflow `exposure-probe.yml` probes the server from outside.
 
-`vercel.json` builds with `cd frontend && npm ci && npm run build` and serves `frontend/dist` as a single-page app.
+**Rollback.** Turn paid calls off, or stop the project (`deploy/compose.sh vendocasa-live stop`), which leaves a closed service. Restore the Caddyfile backup and reload. The database volume and the dumps stay.
 
-| Variable | Purpose |
-|----------|---------|
-| `VITE_API_URL` | Railway backend URL; unset locally, where Vite proxies `/api` to `localhost:8000` |
-| `VITE_SUPABASE_URL` | Supabase project URL |
-| `VITE_SUPABASE_ANON_KEY` | The project's public client key; it grants nothing in `app` or `omi` |
+### Backups
 
-## Local Development
+`deploy/backup.sh` dumps from inside the database container to `~/backups/vendocasa/`, mode 0600:
+- `daily`, from the operator's crontab: schemas `app` and `omi` without the OMI rows; kept 14 days;
+- `on-change`, after each import: the OMI rows; the previous dump goes once this one succeeds;
+- `restore-test` rebuilds a scratch database from the latest of each and compares every table's row count.
 
-### Database
+No dump carries sign-in links or sessions, so a restore never revives a session; users sign in again. Dumps hold account addresses, so a copy elsewhere must be encrypted. A dump refuses below 3 GiB of free disk, and one that fails keeps every earlier dump.
+
+## Rehearsal
+
+The same definition runs on loopback as the project `vendocasa-rehearsal`, with its own volumes, secrets and networks, a mail catcher, and a stand-in for the host Caddy:
 
 ```bash
-docker compose up -d db
+python3 deploy/make_secrets.py --rehearsal
+deploy/build.sh vendocasa-rehearsal db     # then backend, then web
+deploy/compose.sh vendocasa-rehearsal up -d --wait db
+deploy/compose.sh vendocasa-rehearsal run --rm --no-deps -T backend alembic upgrade head
+deploy/compose.sh vendocasa-rehearsal up -d --wait
+python3 deploy/check_deployment.py --project vendocasa-rehearsal --base-url http://127.0.0.1:8098 \
+    --account-domain vendocasa.test --mailpit http://127.0.0.1:8096
 ```
 
-On a plain PostgreSQL database, the Supabase client roles do not exist and must be created before migrating:
+For the browser journeys, recreate the backend with `VENDOCASA_HARNESS=1 deploy/compose.sh vendocasa-rehearsal up -d --no-deps --force-recreate --wait backend`, then run `E2E_APP_URL=http://127.0.0.1:8098 E2E_MAILPIT_URL=http://127.0.0.1:8096 npx playwright test` in `frontend/`. `deploy/compose.sh vendocasa-rehearsal down -v` removes it all.
+
+## Local development
 
 ```bash
-psql "$DATABASE_URL_PSQL" -f backend/sql/client_roles.sql
-cd backend && .venv/bin/alembic upgrade head
-```
-
-### Local Supabase stack
-
-The full local stack is the Supabase CLI's, configured by `supabase/config.toml`: PostgreSQL with PostGIS, Auth, PostgREST, the API gateway and a mail catcher for sign-in links. From the repository root:
-
-```bash
-npx supabase@3.4.0 start -x realtime,storage-api,imgproxy,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
-npx supabase@3.4.0 status -o env > ~/.config/vendocasa/local-status.env   # the stack's development keys; chmod 600
-cd backend && DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres" .venv/bin/alembic upgrade head
-```
-
-- **Disk.** The images take about 2 GB.
-- **Schemas.** The local Data API also exposes `app` and `omi`, which production does not, so the privilege checks see refusals from privileges. `supabase/seed.sql` creates the two empty schemas, so the Data API can start before the migrations.
-- **Email.** Sign-in emails go through the mail catcher's SMTP port, so the email rate limit (3 an hour locally) applies, as it does with custom SMTP in production. The messages appear at `http://127.0.0.1:54324`. Restarting the auth container (`docker restart supabase_auth_vendocasa`) resets the count.
-- **Exposed ports.** The CLI publishes the stack's ports on every network interface, and the database uses the CLI's default password. On a machine with a public address, block the ports from outside before starting. For IPv4: `sudo iptables -I DOCKER-USER -i <public interface> -p tcp -m conntrack --ctorigdstport 54320:54329 -j DROP`. For IPv6, where Docker's proxy listens: `sudo ip6tables -I INPUT -i <public interface> -p tcp -m multiport --dports 54320:54329 -j DROP`. Such a rule does not survive a reboot, while the stack's containers restart with Docker unless they were stopped. Stop the stack when it is not in use: `npx supabase@3.4.0 stop`.
-
-### Backend
-
-```bash
+docker compose up -d                      # the database and a mail catcher, on loopback
 cd backend
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python --require-hashes -r requirements-dev.lock
-cp .env.example .env   # DATABASE_URL, ANTHROPIC_API_KEY, SUPABASE_URL, ...
+cp .env.example .env                      # DATABASE_URL, ANTHROPIC_API_KEY, ...
+.venv/bin/alembic upgrade head
 .venv/bin/uvicorn app.main:app --reload
+
+cd frontend && npm ci && npm run dev      # http://localhost:5173, /api proxied to localhost:8000
 ```
+
+Sign-in emails appear in the mail catcher, at `http://127.0.0.1:8025`.
 
 Lock changes: edit `pyproject.toml`, then regenerate both locks with `uv pip compile pyproject.toml [--extra dev] --generate-hashes --python-version 3.12 --python-platform x86_64-manylinux_2_28 -o requirements[-dev].lock`.
 
-### Frontend
-
-```bash
-cd frontend
-npm ci
-npm run dev
-```
-
 ### Tests
 
-- **Backend.** `cd backend && .venv/bin/python -m pytest -q`. Cases that need an outside service skip without it:
-  - `tests/integration/` (the ledger, the imports and the valuations) runs when `TEST_DATABASE_URL` points at a disposable PostGIS database. It drops and recreates `app` and `omi` there, so never point it at a database in use.
-  - `tests/local_stack/` runs when `SUPABASE_STATUS_ENV` names the status file above. It covers client-role privileges on every migrated object, the sign-up hook, an unconfirmed sign-up, an account created behind the hook, and the email rate. It starts its own backend on port 8001. Its email-rate case uses up the hour's allowance.
+- **Backend.** `cd backend && .venv/bin/python -m pytest -q`. `tests/integration/` (accounts, ledger, imports, valuations) runs when `TEST_DATABASE_URL` points at a disposable PostGIS database. It drops and recreates `app` and `omi` there, so never point it at a database in use.
 - **Frontend.** `cd frontend && npx vitest run && npm run build`.
-- **Browser journeys.** Install the browser once with `cd frontend && npx playwright install --only-shell chromium`, then run `E2E_SUPABASE_STATUS_ENV=<status file> npx playwright test`. Playwright builds the frontend and serves it on `127.0.0.1:4173`. It starts `backend/tests/e2e/serve.py` on `127.0.0.1:8000`: the real backend on the local stack, seeded with a synthetic semester. Only the model provider and the public geocoders are replaced, by deterministic stand-ins. Run the journeys before the email-rate case, or restart the auth container first.
+- **Browser journeys.** Install the browser once with `cd frontend && npx playwright install --only-shell chromium`. With the development database migrated and the mail catcher running, `npx playwright test` builds the frontend, serves it on `127.0.0.1:4173`, and starts `backend/tests/e2e/serve.py` on `127.0.0.1:8000`: the real backend with a synthetic semester. Only the model provider and the public geocoders are replaced, by deterministic stand-ins.
 
-The GitHub Actions workflow (`.github/workflows/ci.yml`) runs the backend tests with a PostGIS service (`postgis/postgis:17-3.5`, which has no arm64 build), Vitest and the build. It starts neither Supabase nor a browser.
+The GitHub Actions workflow (`.github/workflows/ci.yml`) runs the backend tests with a PostGIS service (`postgis/postgis:17-3.5`, which has no arm64 build), Vitest and the build.
 
-## Estimated Costs
+## Estimated costs
 
-| Service | Plan | Cost |
-|---------|------|------|
-| Supabase | Free (500 MB) | $0/month |
-| Railway | Hobby | ~$5/month |
-| Vercel | Hobby | $0/month |
-| Anthropic | Pay-as-you-go | At most `GLOBAL_MONTHLY_CAP_USD`, default $100/month |
-
-The spending caps bound provider spend. Each account may spend at most $1 a month, and all accounts together at most $100. Every model call reserves its maximum cost before it starts, so the ledger cannot be overrun by concurrent requests. A spending limit on the Anthropic account itself is a separate safety net that the operator sets.
+The server, the database and the mail account add no cost per month to what the operator already runs. Anthropic is pay-as-you-go, at most `GLOBAL_MONTHLY_CAP_USD`, default $100 a month. Each account may spend at most $1 a month, and all accounts together at most $100. Every model call reserves its maximum cost before it starts, so the ledger cannot be overrun by concurrent requests. A spending limit on the Anthropic account itself is a separate safety net that the operator sets.

@@ -17,7 +17,7 @@ Italian Real Estate Valuation Tool powered by OMI data, PostGIS spatial queries,
 
 ### Operations
 
-- **[Deployment](deployment.md)** - Railway (backend) + Vercel (frontend) + Supabase (PostGIS), environment variables, build configuration
+- **[Deployment](deployment.md)** - The server deployment, configuration, backups, rehearsal, local development
 - **[Legal](legal.md)** - OMI data licensing, declared transaction values, personal data kept
 
 ## Quick Navigation
@@ -48,28 +48,27 @@ Italian Real Estate Valuation Tool powered by OMI data, PostGIS spatial queries,
 ## Architecture
 
 ```
-Vercel                         Railway                        Supabase
-(React + Vite + Tailwind)  --> (FastAPI + GDAL)          --> (PostgreSQL + PostGIS)
-                                |                              |
-                                +-- Account check              +-- omi.zones (polygons)
-                                |   (Supabase Auth tokens)     +-- omi.quotations (EUR/m2)
-                                +-- AI Chat Agent              +-- omi.transactions
-                                |   (Claude Sonnet 5.5, SSE)   +-- omi.semester_import
-                                +-- Spending caps              +-- app.* (ledger, flags)
-                                +-- Geocoding
-                                |   (Photon + Nominatim + Google)
-                                +-- Spatial Queries
-                                    (ST_Intersects)
+visitor --> host Caddy --> web gateway (built frontend) --> FastAPI backend --> PostgreSQL + PostGIS
+                                                              |                   |
+                                                              +-- Sign-in links   +-- omi.zones (polygons)
+                                                              |   and sessions    +-- omi.quotations (EUR/m2)
+                                                              +-- AI Chat Agent   +-- omi.transactions
+                                                              |   (Claude, SSE)   +-- omi.semester_import
+                                                              +-- Spending caps   +-- app.* (accounts, ledger)
+                                                              +-- Geocoding
+                                                              +-- Spatial queries (ST_Intersects)
 ```
+
+Everything runs on one server; see [Deployment](deployment.md).
 
 ### Key Components
 
 | Component | Technology | Purpose |
 |-----------|-----------|---------|
 | Frontend | React, Vite, Tailwind CSS v4, TypeScript | Dark landing page + centered chat overlay |
-| Backend | FastAPI, Python 3.12+, GDAL | REST API, geocoding, spatial queries, AI agent |
-| Database | PostgreSQL + PostGIS (Supabase) | Zone polygons, quotation prices, transactions, spending ledger |
-| Accounts | Supabase Auth (email sign-in links) | Registration and sign-in; the backend verifies every request |
+| Backend | FastAPI, Python 3.12+ | REST API, sign-in, geocoding, spatial queries, AI agent |
+| Database | PostgreSQL + PostGIS | Zone polygons, quotation prices, transactions, accounts, spending ledger |
+| Accounts | Emailed sign-in links, sessions in PostgreSQL | Registration and sign-in; the backend looks every request's session up |
 | AI Agent | Anthropic Claude Sonnet 5.5, SSE streaming | Conversational property valuation, within monthly spending caps |
 | Geocoding | Photon (primary), then Nominatim, then optional Google | Address to lat/lng conversion |
 
@@ -79,29 +78,28 @@ Vercel                         Railway                        Supabase
 
 - Python 3.12+
 - Node.js 20+
-- PostgreSQL with PostGIS (or `docker compose up -d db`)
+- PostgreSQL with PostGIS (or `docker compose up -d`)
 - OMI zip files from Agenzia delle Entrate (SPID required for download)
 
 ### Local Development
 
 ```bash
-# 1. Database (PostGIS via Docker)
-docker compose up -d db
+# 1. Database (PostGIS) and mail catcher, via Docker
+docker compose up -d
 
 # 2. Backend
 cd backend
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python --require-hashes -r requirements-dev.lock
 cp .env.example .env
-# Set DATABASE_URL, ANTHROPIC_API_KEY and the SUPABASE_* values in .env
-psql "postgresql://vendocasa:vendocasa@localhost:5432/vendocasa" -f sql/client_roles.sql
+# Set DATABASE_URL and ANTHROPIC_API_KEY in .env; the rest fits the Docker services
 .venv/bin/alembic upgrade head
 .venv/bin/uvicorn app.main:app --reload
 
 # 3. Frontend (new terminal)
 cd frontend
 npm ci
-npm run dev   # set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY (frontend/.env.example)
+npm run dev
 
 # 4. Import OMI data
 cd backend
@@ -118,8 +116,8 @@ This table covers basic setup. See [Deployment](deployment.md) for chat limits a
 |----------|----------|-------------|
 | `DATABASE_URL` | yes | PostgreSQL+PostGIS connection string |
 | `ANTHROPIC_API_KEY` | yes | Required at backend startup for the chat agent |
-| `SUPABASE_URL` | yes | Supabase project URL; without it every API route refuses |
-| `OWNER_USER_ID` | for owner routes | The owner account's ID |
+| `PUBLIC_URL`, `SMTP_*` | for sign-in | The site's origin and the mail account that sends the links |
+| `OWNER_EMAIL` | for owner routes | The owner's address |
 | `GOOGLE_GEOCODING_API_KEY` | no | Google Maps fallback geocoder |
 | `CORS_ORIGINS` | production | Comma-separated allowed origins |
 | `DATA_DIR` | for import | Path to OMI zip files |
@@ -166,76 +164,22 @@ See **[Valuation Methodology](valuation-methodology.md)** for the complete calcu
 
 ## Repository Structure
 
-```
-vendocasa/
-+-- docs/                          # Documentation (you are here)
-+-- backend/
-|   +-- app/
-|   |   +-- main.py                # FastAPI app + CORS middleware
-|   |   +-- config.py              # Settings (reads .env via pydantic-settings)
-|   |   +-- database.py            # Async SQLAlchemy engine
-|   |   +-- schemas/               # Pydantic request/response schemas
-|   |   |   +-- enhanced_valuation.py
-|   |   |   +-- transaction.py
-|   |   +-- api/                   # Route handlers
-|   |   |   +-- chat.py            # POST /api/chat (SSE streaming)
-|   |   |   +-- valuations.py      # GET /api/valuate, POST /api/valuate/enhanced
-|   |   |   +-- zones.py           # GET /api/zones/geojson
-|   |   |   +-- semesters.py       # GET /api/semesters
-|   |   |   +-- transactions.py    # CRUD for manual transactions
-|   |   +-- services/              # Business logic
-|   |       +-- agent.py           # AI chat agent (Claude, tool calling, SSE)
-|   |       +-- valuation.py       # Geocoding + zone lookup + estimate
-|   |       +-- coefficients.py    # Correction coefficient system
-|   |       +-- zone_lookup.py     # PostGIS spatial queries
-|   |       +-- geocoder.py        # Photon, Nominatim, optional Google geocoding
-|   |       +-- document_store.py  # PDF/image upload handling
-|   +-- scripts/                   # Import scripts
-|   |   +-- import_omi.py          # Unified entry point
-|   |   +-- import_omi_zones.py    # KML -> PostGIS importer
-|   |   +-- import_omi_quotations.py # CSV -> COPY importer
-|   +-- sql/
-|   |   +-- client_roles.sql       # Supabase client roles, for plain PostgreSQL
-|   +-- data/                      # OMI zip files (DATA_DIR, not in git, ~2.4 GB) and disposable_domains.txt
-|   +-- .env.example               # Template (placeholder values)
-|   +-- Dockerfile                 # Production container (GDAL + Python)
-|   +-- pyproject.toml             # Dependencies
-+-- frontend/
-|   +-- src/
-|   |   +-- index.css              # Tailwind @import + @theme (dark palette)
-|   |   +-- App.tsx                # Router + drawer state orchestrator
-|   |   +-- components/
-|   |   |   +-- ui/                # Design system (Button, Logo, Badge, Card)
-|   |   |   +-- Landing/           # Landing page sections (Hero, HowItWorks, etc.)
-|   |   |   +-- AppDrawer/         # Chat overlay (centered modal / fullscreen)
-|   |   |   +-- Chat/              # AI chat interface
-|   |   |   |   +-- ChatPanel.tsx  # Messages + input + PDF upload
-|   |   |   |   +-- ChatMessage.tsx # Message bubbles (dark theme)
-|   |   |   |   +-- InlineToolResult.tsx # Valuation cards in chat
-|   |   |   +-- CookieBanner.tsx   # GDPR consent (gates drawer opening)
-|   |   +-- api/client.ts          # API client (axios + SSE streaming)
-|   |   +-- types/index.ts         # TypeScript types
-|   |   +-- pages/                 # Privacy, terms of service
-|   +-- package.json
-+-- railway.toml                   # Railway deployment config
-+-- vercel.json                    # Vercel deployment config
-+-- docker-compose.yml             # Local dev (PostGIS container)
-```
+- `backend/`: the FastAPI application, the OMI import scripts, the Alembic migrations and the tests.
+- `frontend/`: the React application, its API client and the browser journeys.
+- `deploy/`: the server deployment. `Dockerfile` is the backend image, and `docker-compose.yml` the development services.
+- `docs/`: this documentation.
+
+The file-by-file tree is in [Architecture](architecture.md).
 
 ## Deployment
 
-```
-Production:  Vercel (frontend) + Railway (backend) + Supabase (PostgreSQL + PostGIS)
-Local dev:   Vite dev server + uvicorn --reload + Docker PostGIS
-```
-
-See **[Deployment](deployment.md)** for full setup instructions.
+Production is one Docker Compose project on one server, behind the host's Caddy. Local development uses the Vite server, `uvicorn --reload`, and Docker for the database and a mail catcher. See **[Deployment](deployment.md)**.
 
 ## Legal
 
 The following is the project's recorded data-use guidance; current licensing and legal interpretations require independent verification.
 
-OMI quotation data is freely downloadable from the Agenzia delle Entrate. Personal use is unrestricted. Registered users receive the declared transaction values, which the owner enters by hand. See **[Legal](legal.md)** for the sources and their terms.
+The OMI databases are available under CC BY 4.0, with attribution. Registered users receive the declared transaction values, which the owner enters by hand. See **[Legal](legal.md)** for the sources and their terms.
 
 ---
 

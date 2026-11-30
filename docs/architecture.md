@@ -3,26 +3,22 @@
 ## High-Level Topology
 
 ```
-+-------------------+     +------------------------+     +------------------+
-|  React Frontend   |---->|  FastAPI Backend        |---->|  PostgreSQL +    |
-|  (Vite + Tailwind)|     |  (Python 3.12+)        |     |  PostGIS         |
-|  on Vercel        |     |  on Railway             |     |  on Supabase     |
-+---------+---------+     +-------+----------------+     +------------------+
-          |                        |
-          v                        v
-+-------------------+     +----------------+
-|  Supabase Auth    |     |  Anthropic API |
-|  (sign-in links)  |     |  (Claude       |
-+-------------------+     |   Sonnet 5.5)  |
-                          +----------------+
+visitor -- HTTPS --> host Caddy --> +-------------------+      +------------------+      +-------------------+
+                                    |  Web gateway      | /api |  FastAPI backend |      |  PostgreSQL +     |
+                                    |  (Caddy: built    |----->|  (Python 3.12)   |----->|  PostGIS          |
+                                    |  React frontend)  |      +--------+---------+      +-------------------+
+                                    +-------------------+               |
+                                                                        +--> Anthropic API (Claude Sonnet 5.5)
+                                                                        +--> geocoders
+                                                                        +--> SMTP server (sign-in links)
 ```
 
-Five services:
-1. **React frontend** (Vercel): a dark-themed landing page, and a chat overlay opened after signing in.
-2. **Supabase Auth**: registration and sign-in through emailed links. The frontend sends the session's access token to the backend.
-3. **FastAPI backend** (Railway): it verifies the token on every API request, and runs the REST API, geocoding, spatial queries, the AI agent and the spending ledger.
-4. **PostgreSQL + PostGIS** (Supabase): OMI zones, quotations and transactions in schema `omi`, and application state in schema `app`. Clients have no privileges on either schema.
-5. **Anthropic Claude**: the conversational agent, with server-side tool calls.
+Everything runs on one server, as one Docker Compose project ([deployment](deployment.md)):
+1. **Web gateway** (Caddy): the built React frontend, a dark-themed landing page with a chat overlay opened after signing in, and the route to `/api`. It is the only service that publishes a port, on loopback, behind the host's Caddy.
+2. **FastAPI backend**: it signs users in with emailed links, looks their session up on every API request, and runs the REST API, geocoding, spatial queries, the AI agent and the spending ledger.
+3. **PostgreSQL + PostGIS**: OMI zones, quotations and transactions in schema `omi`, and application state in schema `app`. Only the backend, the migrations and the import reach it.
+
+Outside the server: the Anthropic API, the mail account's SMTP server and the public geocoders.
 
 ## Tech Stack Rationale
 
@@ -30,12 +26,14 @@ Five services:
 |--------|-----|
 | **FastAPI** | Async, automatic OpenAPI docs, Pydantic validation, SSE streaming support |
 | **PostGIS** (not plain Postgres) | OMI zones are polygons; need `ST_Intersects` and `ST_DWithin` for spatial point-in-polygon queries. Plain Postgres cannot do this |
-| **Supabase** (not Railway Postgres) | Managed PostgreSQL with PostGIS enabled by default, free tier, connection pooling via Supavisor |
+| **Sign-in in the backend** (not an identity server) | One flow, an emailed link, over the database, limits and messages the backend already has; no signing key, no administrative API, no extra service |
+| **Opaque session tokens** (not signed ones) | Signing out, expiry and deletion take effect at once; the database keeps only hashes |
 | **Tailwind CSS v4** | Utility-first CSS with `@tailwindcss/vite` plugin, `@theme` directive for dark palette, zero custom CSS files |
+| **IBM Plex from `@fontsource`** | The fonts are served with the site; no page loads anything from another origin |
 | **React-Leaflet** (not Mapbox) | Free, no API key required, OpenStreetMap tiles. Currently unused in the UI but available for future map features |
 | **SQLAlchemy + GeoAlchemy2** | Industry-standard async ORM with PostGIS geometry type support |
 | **Anthropic Claude Sonnet 5.5** | Tool calling for the conversational valuation flow, SSE streaming, prompt caching |
-| **Supabase Auth** | Managed email sign-in links in the project that already hosts the database; no passwords stored by VendoCasa |
+| **`smtplib`** | The standard library sends one kind of email; no extra dependency |
 | **Photon** (primary geocoder), **Nominatim** | Free, no API key |
 | **Google Geocoding** (optional last fallback) | Paid per request, charged to the requesting account |
 
@@ -105,12 +103,17 @@ CREATE TABLE omi.transactions (
 
 ### Schema: `app`
 
-Application state, never exposed to clients:
+Application state. The backend's role owns it, and `PUBLIC` has no privilege on it:
+- `app.account`: one row per address that opened a sign-in link, or that the operator's command opened a session for. The address is stored in its canonical form: ASCII, trimmed, lower-case.
+- `app.sign_in_link`: links emailed in the last day. The email limits count its rows.
+- `app.session`: live sessions, with the end that use moves forward and the end that it does not.
 - `app.spend_month`: spent and reserved micro-dollars per scope and calendar month. A scope is an account ID, `global`, or `external` for spend recorded by `scripts/record_external_spend.py`.
 - `app.spend_reservation`: one row per paid call, open or settled.
 - `app.service_flag`: holds `paid_calls_enabled`.
-- `app.disposable_email_domains`: the refused registration domains.
+- `app.disposable_email_domains`: the refused email domains.
 - `app.alembic_version`: the migration state.
+
+Links and sessions are stored only as SHA-256 hashes of their 256-bit tokens. The ledger keeps account IDs as text, so deleting an account keeps its spending.
 
 The schema is managed by Alembic (`backend/migrations/`); migration 0001 is the baseline of the OMI schema.
 
@@ -126,6 +129,16 @@ CREATE INDEX idx_zones_semester ON omi.zones (semester);
 CREATE INDEX idx_quot_lookup ON omi.quotations (link_zona, semester);
 CREATE INDEX idx_quot_type ON omi.quotations (property_type_code);
 ```
+
+## Sign-in
+
+```
+email form --> POST /api/auth/link --> limits, disposable check --> link row (hash) --> email
+email link --> /#accesso=<token> --> POST /api/auth/verify --> link used once --> account, session (hash)
+API call   --> Authorization: Bearer <token> --> session looked up, renewed, account's domain checked
+```
+
+`backend/app/services/accounts.py` holds the rules, and `mailer.py` sends the email over a checked TLS connection. The link's token travels in the URL fragment, which browsers never send to a server; the page removes it from the address bar and exchanges it. Everything fails closed: with the database unreachable, no email leaves and no session passes.
 
 ## AI Chat Agent
 
@@ -234,7 +247,7 @@ vendocasa/
 +-- backend/
 |   +-- app/
 |   |   +-- main.py                # FastAPI app, middleware, periodic sweeps
-|   |   +-- auth.py                # Token verification, owner check
+|   |   +-- auth.py                # Session lookup on every request, owner check
 |   |   +-- middleware.py          # Request body limits
 |   |   +-- refusals.py            # Refusal codes and Italian messages
 |   |   +-- config.py              # Settings (pydantic-settings, reads .env)
@@ -245,6 +258,7 @@ vendocasa/
 |   |   |   +-- transaction.py
 |   |   +-- api/                   # Route handlers
 |   |   |   +-- router.py          # Account requirement and quotas for every route
+|   |   |   +-- auth.py            # Sign-in link, verification, sign-out
 |   |   |   +-- chat.py            # POST /api/chat (SSE streaming)
 |   |   |   +-- documents.py       # POST /api/documents/upload
 |   |   |   +-- valuations.py      # Valuation endpoints
@@ -260,6 +274,8 @@ vendocasa/
 |   |       +-- zone_lookup.py     # PostGIS spatial queries
 |   |       +-- geocoder.py        # Photon, then Nominatim, then optional Google geocoding
 |   |       +-- document_store.py  # Owned in-memory uploads with byte caps
+|   |       +-- accounts.py        # Accounts, sign-in links, sessions, email limits
+|   |       +-- mailer.py          # The sign-in email over SMTP
 |   |       +-- rate_limit.py      # In-memory request limits per account and per IP
 |   |       +-- disposable_domains.py # Cached list of refused email domains
 |   |       +-- spending.py        # Monthly caps: reservations and settlement
@@ -273,14 +289,12 @@ vendocasa/
 |   |   +-- validate_semesters.py  # Read-only validation of loaded semesters
 |   |   +-- refresh_disposable_domains.py # Refresh the refused-domain list
 |   |   +-- record_external_spend.py # Record provider spend made outside the app
+|   |   +-- accounts.py            # Operator: list, sign out, delete accounts
 |   +-- data/                      # OMI zip files (DATA_DIR, not in git) and disposable_domains.txt
 |   +-- migrations/                # Alembic migrations (schema source of truth)
-|   +-- tests/                     # pytest: unit, integration/ (PostGIS), local_stack/ (Supabase),
-|   |                              # e2e/ (backend for the browser journeys)
-|   +-- sql/
-|   |   +-- client_roles.sql       # Supabase client roles, for plain PostgreSQL
+|   +-- tests/                     # pytest: unit, integration/ (PostGIS), e2e/ (backend for the
+|   |                              # browser journeys)
 |   +-- .env.example               # Template (placeholder values)
-|   +-- Dockerfile                 # Production container (GDAL + Python)
 |   +-- pyproject.toml
 |   +-- requirements.lock          # Hashed dependency lock (+ requirements-dev.lock)
 +-- frontend/
@@ -316,16 +330,16 @@ vendocasa/
 |   |   +-- api/client.ts          # API client (bearer token, axios + SSE streaming)
 |   |   +-- api/sse.ts             # Chunk-boundary-safe SSE parser
 |   |   +-- api/refusals.ts        # Refusal bodies to Italian messages
-|   |   +-- auth/                  # Supabase client, sign-in error messages
-|   |   +-- hooks/useSession.ts    # Session state, sign-out
+|   |   +-- auth/session.ts        # The session on the device, the sign-in link
+|   |   +-- fonts.ts               # IBM Plex, served with the site
+|   |   +-- hooks/useSession.ts    # Session state, link arrival
 |   |   +-- types/index.ts         # TypeScript types
 |   |   +-- pages/                 # Privacy policy, terms of service
-|   +-- e2e/                       # Playwright browser journeys on the local stack
+|   +-- e2e/                       # Playwright browser journeys
+|   +-- public/licenses/           # The fonts' licences
 |   +-- package.json
-+-- railway.toml                   # Railway deployment config
-+-- vercel.json                    # Vercel deployment config
-+-- docker-compose.yml             # Local dev (PostGIS container)
-+-- supabase/config.toml           # Local Supabase stack (auth rules, hook, local SMTP)
-+-- supabase/seed.sql              # Creates the app and omi schemas for the local Data API
++-- Dockerfile                     # The backend image
++-- deploy/                        # The server deployment: Compose, gateway, database image, checks, backups
++-- docker-compose.yml             # Local development: database and mail catcher
 +-- .github/workflows/ci.yml       # Backend tests with PostGIS, frontend tests and build
 ```

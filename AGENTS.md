@@ -79,7 +79,7 @@ Scope: Repository ownership and routing for the backend, frontend, deployment co
 |------|----------------|---------------|
 | `backend/` | FastAPI application, OMI imports, Alembic migrations, and backend tests | [Architecture](docs/architecture.md), [API](docs/api.md), [Data pipeline](docs/data-pipeline.md) |
 | `frontend/` | React application, Italian user interface, API client, and browser journeys | [Architecture](docs/architecture.md) |
-| Root deployment files, `supabase/`, `.github/` | Docker Compose, Railway and Vercel configuration, the local Supabase stack, and CI | [Deployment](docs/deployment.md) |
+| `deploy/`, `Dockerfile`, `docker-compose.yml`, `.github/` | The server deployment, the development services, and CI | [Deployment](docs/deployment.md) |
 | `docs/` | Durable contracts and documentation routing | [Documentation index](docs/README.md) |
 
 ## Project constraints
