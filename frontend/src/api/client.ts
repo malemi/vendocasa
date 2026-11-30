@@ -1,6 +1,6 @@
 import axios, { isAxiosError } from "axios";
 import type { UploadedDocument } from "../types";
-import { accessToken } from "../auth/supabase";
+import { accessToken } from "../auth/session";
 import { ApiError, GENERIC_ERROR, NETWORK_ERROR, apiErrorFromResponse, refusalFromBody } from "./refusals";
 import { SseParser } from "./sse";
 
@@ -9,14 +9,14 @@ const API_BASE = import.meta.env.VITE_API_URL || "";
 // Every API call carries the session's access token; no cookies are used.
 const api = axios.create({ baseURL: `${API_BASE}/api` });
 
-api.interceptors.request.use(async (config) => {
-  const token = await accessToken();
+api.interceptors.request.use((config) => {
+  const token = accessToken();
   if (token) config.headers.set("Authorization", `Bearer ${token}`);
   return config;
 });
 
-async function authHeaders(): Promise<Record<string, string>> {
-  const token = await accessToken();
+function authHeaders(): Record<string, string> {
+  const token = accessToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -65,7 +65,7 @@ export async function streamChat(
 ): Promise<void> {
   const response = await fetch(`${API_BASE}/api/chat`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+    headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({ messages }),
     signal,
   });

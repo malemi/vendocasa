@@ -1,9 +1,7 @@
 """Disposable email domains, loaded from `app.disposable_email_domains`.
 
-The same table feeds the identity service's before-user-created hook, so the
-hook and the backend refuse the same domains. The backend check holds even
-if the hook is missing or misconfigured: an account whose email domain is
-listed cannot use any API route.
+A listed domain is refused when a sign-in link is asked for, when the link is
+used, and on every API call, so a domain listed later stops working too.
 """
 
 from __future__ import annotations

@@ -223,9 +223,6 @@ frontend/node_modules/
 frontend/dist/
 *.tsbuildinfo
 
-# Deployment
-.vercel/
-
 # Database
 *.sql.bak
 
@@ -237,9 +234,7 @@ docs/briefs/
 docs/execution-plans/
 docs/2026-11-22-code-audit.md
 
-# Local Supabase CLI state, and browser-journey output
-supabase/.branches/
-supabase/.temp/
+# Browser-journey output
 frontend/test-results/
 frontend/playwright-report/
 

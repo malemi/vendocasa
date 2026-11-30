@@ -113,7 +113,7 @@ class FakeRequest:
 
 def test_get_client_ip_ignores_x_envoy_external_address_entirely():
     """X-Envoy-External-Address is not in the trust chain: its safety would
-    rest on an unproven assumption about Railway's edge, and a forged one
+    rest on an unproven assumption about the edge proxy, and a forged one
     alone reopens the bypass whenever XFF is absent. The rightmost XFF hop
     wins even when an Envoy header is also present.
     """

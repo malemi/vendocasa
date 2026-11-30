@@ -6,7 +6,8 @@ import { AppDrawer } from "./components/AppDrawer/AppDrawer";
 import { ChatPanel } from "./components/Chat/ChatPanel";
 import { CookieBanner } from "./components/CookieBanner";
 import { SignInPanel } from "./components/Auth/SignInPanel";
-import { signOut, useSession } from "./hooks/useSession";
+import { signOut } from "./auth/session";
+import { useSession } from "./hooks/useSession";
 import { PrivacyPolicy } from "./pages/PrivacyPolicy";
 import { TermsOfService } from "./pages/TermsOfService";
 
@@ -18,7 +19,7 @@ function HomePage() {
     () => localStorage.getItem("cookieConsent") === "true"
   );
   const [showCookieBanner, setShowCookieBanner] = useState(false);
-  const { session, ready, arrivedFromSignInLink } = useSession();
+  const { session, link } = useSession();
   // Why the user must sign in again, shown on the sign-in panel.
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
 
@@ -41,12 +42,15 @@ function HomePage() {
     setShowCookieBanner(false);
   }, []);
 
-  // Coming back from a sign-in link: open the app straight away.
+  // Coming back from a sign-in link: open the app straight away, on the chat or,
+  // when the link was refused, on the sign-in panel, which says why.
   useEffect(() => {
-    if (ready && session && arrivedFromSignInLink) handleOpenApp();
-    // Run once, when the stored or linked session has been read.
+    if (link.status !== "accepted" && link.status !== "refused") return;
+    setSignInNotice(link.status === "refused" ? link.message : null);
+    handleOpenApp();
+    // Run once per link, when its session or its refusal is known.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready]);
+  }, [link]);
 
   const handleSessionLost = useCallback((message: string) => {
     setSignInNotice(message);

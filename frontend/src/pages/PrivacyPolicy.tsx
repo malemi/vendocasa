@@ -150,14 +150,8 @@ export function PrivacyPolicy() {
               Anthropic per la generazione delle risposte.
             </li>
             <li>
-              <strong className="text-text-primary">Supabase:</strong> hosting del database PostgreSQL
-              contenente i dati OMI.
-            </li>
-            <li>
-              <strong className="text-text-primary">Railway:</strong> hosting del backend applicativo.
-            </li>
-            <li>
-              <strong className="text-text-primary">Vercel:</strong> hosting del frontend.
+              <strong className="text-text-primary">Scaleway:</strong> il server, in Francia, che ospita il
+              sito, il backend e il database.
             </li>
             <li>
               <strong className="text-text-primary">Nominatim (OpenStreetMap):</strong> geocodifica degli

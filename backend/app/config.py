@@ -16,16 +16,34 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173"
     anthropic_api_key: str = ""
 
-    # Identity (backend/app/auth.py). SUPABASE_URL is the project URL, e.g.
-    # https://<ref>.supabase.co; tokens are verified against its JWKS, or
-    # against SUPABASE_JWT_SECRET when the algorithm is HS256. Without
-    # SUPABASE_URL every protected route refuses with 503, never anonymously.
-    supabase_url: str = ""
-    supabase_jwt_algorithm: str = "ES256"
-    supabase_jwt_secret: str = ""
-    # The owner account (token subject) may write transaction records and
-    # read spending. Empty means no account is the owner.
-    owner_user_id: str = ""
+    # Sign-in with an emailed link (app/api/auth.py). PUBLIC_URL is the site's
+    # origin, which the link opens. Without PUBLIC_URL, SMTP_HOST and
+    # SMTP_SENDER nobody can ask for a link.
+    public_url: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_security: str = "starttls"  # starttls, tls, or none (local mail catcher)
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_sender: str = ""
+    # The owner is the account with this address: it may write transaction
+    # records and read spending. Empty means no account is the owner.
+    owner_email: str = ""
+
+    sign_in_link_minutes: int = 60
+    # A session ends after this many days without use, and after the second
+    # number of days from sign-in in any case.
+    session_idle_days: int = 30
+    session_max_days: int = 180
+    # Sign-in emails (app/services/accounts.py): in total, and per address.
+    # Twenty an hour stay within the daily limit of a consumer mail account.
+    sign_in_emails_per_hour: int = 20
+    sign_in_emails_per_address_per_hour: int = 5
+    sign_in_email_interval_seconds: int = 60
+    # Per client address (app/services/rate_limit.py): link requests an hour,
+    # and link verifications every five minutes.
+    sign_in_requests_per_ip_per_hour: int = 5
+    sign_in_attempts_per_ip: int = 30
 
     # The model is server-side configuration only -- nothing in a client
     # request can select or influence it.

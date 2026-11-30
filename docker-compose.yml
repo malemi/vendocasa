@@ -1,15 +1,28 @@
+# Local development: the database and a mail catcher for the sign-in links, both
+# on loopback only. The server deployment is deploy/compose.yaml.
+#
+# docker compose up -d
+# The mail catcher shows the messages at http://127.0.0.1:8025.
 services:
   db:
-    image: imresamu/postgis:16-3.5-alpine
+    # The server deployment's database image: PostgreSQL with PostGIS.
+    build:
+      context: .
+      dockerfile: deploy/db.Dockerfile
     environment:
-      POSTGRES_DB: vendocasa
-      POSTGRES_USER: vendocasa
-      POSTGRES_PASSWORD: vendocasa
+      POSTGRES_PASSWORD: postgres
+      APP_DB_PASSWORD: vendocasa
     ports:
-      # Loopback only: this development database uses a fixed password.
+      # Loopback only: this development database uses fixed passwords.
       - "127.0.0.1:5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - vendocasa-dev-db:/var/lib/postgresql/data
+
+  mailpit:
+    image: axllent/mailpit@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
 
 volumes:
-  pgdata:
+  vendocasa-dev-db:

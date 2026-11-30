@@ -2,7 +2,7 @@
 
 Migrations run synchronously through psycopg against DATABASE_URL, the same
 setting the application uses. Alembic's version table lives in the `app`
-schema, which the database provider's client-facing data API does not expose.
+schema, beside the application's other state.
 """
 
 from alembic import context

@@ -2,8 +2,8 @@
 
 Runs only when TEST_DATABASE_URL points at a disposable PostgreSQL database,
 for example `postgresql+psycopg://postgres:postgres@localhost:55432/vendocasa_test`.
-The fixture creates the client roles, stamps Alembic at 0003 and applies the
-ledger migration 0004 itself, so PostGIS is not needed for these tests.
+The fixture stamps Alembic at 0003 and applies the ledger migration 0004
+itself, so PostGIS is not needed for these tests.
 """
 
 from __future__ import annotations
@@ -44,7 +44,6 @@ def ledger_db():
     engine = create_engine(_sync_url(TEST_DATABASE_URL))
     with engine.begin() as conn:
         conn.execute(text("DROP SCHEMA IF EXISTS app CASCADE"))
-        conn.execute(text((BACKEND_DIR / "sql" / "client_roles.sql").read_text()))
         conn.execute(text("CREATE SCHEMA app"))
     engine.dispose()
 

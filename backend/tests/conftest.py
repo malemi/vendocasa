@@ -10,12 +10,7 @@ from __future__ import annotations
 import os
 
 os.environ.setdefault("ANTHROPIC_API_KEY", "test-key-for-pytest")
-# Identity configuration for tests: HS256 tokens signed with a test secret,
-# issued by a fictitious project URL. Real deployments use the project's JWKS.
-os.environ.setdefault("SUPABASE_URL", "https://test-project.supabase.co")
-os.environ.setdefault("SUPABASE_JWT_ALGORITHM", "HS256")
-os.environ.setdefault("SUPABASE_JWT_SECRET", "test-jwt-secret-for-pytest-only-0123456789abcdef")
-os.environ.setdefault("OWNER_USER_ID", "00000000-0000-4000-8000-00000000000a")
+os.environ.setdefault("OWNER_EMAIL", "owner@example.com")
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,7 +19,8 @@ from app.database import get_db
 from app.main import app
 from app.services import disposable_domains
 from app.services.rate_limit import rate_limiter
-from app.services import spending
+from app.services import accounts, spending
+from tests import auth_helpers
 from tests.fakes import FakeLedger, FakeResponse, make_fake_anthropic_factory
 
 TEST_DISPOSABLE_DOMAINS = {"mailinator.com", "yopmail.com"}
@@ -36,6 +32,18 @@ def _disposable_domains():
     disposable_domains.set_domains_for_tests(TEST_DISPOSABLE_DOMAINS)
     yield
     disposable_domains.set_domains_for_tests(TEST_DISPOSABLE_DOMAINS)
+
+
+@pytest.fixture(autouse=True)
+def _sessions(request, monkeypatch):
+    """Unit tests keep sessions in memory; the tests in integration/ use the real store."""
+    if "integration" in request.node.path.parts and request.node.path.name == "test_accounts.py":
+        yield
+        return
+    monkeypatch.setattr(accounts, "account_for_session", auth_helpers.account_for_session)
+    monkeypatch.setattr(accounts, "end_session", auth_helpers.end_session)
+    yield
+    auth_helpers.reset_sessions()
 
 
 @pytest.fixture(autouse=True)

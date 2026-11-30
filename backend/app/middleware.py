@@ -22,6 +22,8 @@ MIB = 1024 * KIB
 BODY_LIMITS = {
     "/api/chat": 1 * MIB,
     "/api/documents/upload": 6 * MIB,
+    "/api/auth/link": 4 * KIB,
+    "/api/auth/verify": 4 * KIB,
 }
 DEFAULT_BODY_LIMIT = 64 * KIB
 

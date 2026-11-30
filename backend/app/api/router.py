@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends
 
 from app.api.admin import router as admin_router
+from app.api.auth import public_router as sign_in_router
+from app.api.auth import session_router
 from app.api.chat import router as chat_router
 from app.api.documents import router as documents_router
 from app.api.quotas import route_quota
@@ -26,3 +28,8 @@ api_router.include_router(zones_router, tags=["Zones"], dependencies=[Depends(ro
 api_router.include_router(semesters_router, tags=["Semesters"], dependencies=[Depends(route_quota)])
 api_router.include_router(transactions_router, tags=["Transactions"], dependencies=[Depends(route_quota)])
 api_router.include_router(admin_router, tags=["Admin"], dependencies=[Depends(route_quota)])
+api_router.include_router(session_router, tags=["Sign-in"])
+
+# The two sign-in routes, which need no account.
+public_router = APIRouter()
+public_router.include_router(sign_in_router, tags=["Sign-in"])

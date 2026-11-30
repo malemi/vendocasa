@@ -15,8 +15,6 @@ down_revision = "0003"
 branch_labels = None
 depends_on = None
 
-CLIENT_ROLES = "PUBLIC, anon, authenticated"
-
 
 def upgrade() -> None:
     op.execute(
@@ -53,7 +51,7 @@ def upgrade() -> None:
     op.execute("CREATE TABLE app.service_flag (name TEXT PRIMARY KEY, enabled BOOLEAN NOT NULL)")
     op.execute("INSERT INTO app.service_flag (name, enabled) VALUES ('paid_calls_enabled', false)")
     for table in ("spend_month", "spend_reservation", "service_flag"):
-        op.execute(f"REVOKE ALL ON app.{table} FROM {CLIENT_ROLES}")
+        op.execute(f"REVOKE ALL ON app.{table} FROM PUBLIC")
 
 
 def downgrade() -> None:

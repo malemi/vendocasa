@@ -58,7 +58,7 @@ def upgrade() -> None:
         )
         """
     )
-    op.execute("REVOKE ALL ON omi.semester_import FROM PUBLIC, anon, authenticated")
+    op.execute("REVOKE ALL ON omi.semester_import FROM PUBLIC")
 
     rows = op.get_bind().execute(sa.text(VALIDATION_SQL)).all()
     print("Backfill note: quotations_without_zone counts zones without a perimeter and zone rows the "

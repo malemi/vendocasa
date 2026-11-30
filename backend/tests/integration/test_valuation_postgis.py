@@ -55,7 +55,6 @@ def seeded(tmp_path_factory):
     with engine.begin() as conn:
         for schema in ("app", "omi"):
             conn.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
-        conn.execute(text((BACKEND_DIR / "sql" / "client_roles.sql").read_text()))
     directory = tmp_path_factory.mktemp("omi")
     make_archive(directory)
     assert discover_and_import_all(str(directory), TEST_DATABASE_URL) == 0  # every migration, then the semester

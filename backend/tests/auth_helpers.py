@@ -1,36 +1,50 @@
-"""Access tokens shaped like Supabase's, signed with the test secret (see conftest.py)."""
+"""Sessions for unit tests, held in memory instead of the database.
+
+`conftest.py` points `accounts.account_for_session` and `accounts.end_session`
+at this store. The real store is tested on PostgreSQL in
+`tests/integration/test_accounts.py`.
+"""
 
 from __future__ import annotations
 
-import time
+import secrets
 import uuid
 
-import jwt
-
-from app.auth import token_issuer
-from app.config import settings
+from app.services.accounts import Account, SignInRefused
 
 OWNER_ID = "00000000-0000-4000-8000-00000000000a"
+OWNER_EMAIL = "owner@example.com"
+
+_sessions: dict[str, Account | None] = {}  # None: the session has expired
 
 
-def make_token(sub: str | None = None, email: str | None = None, **overrides) -> str:
-    """Mint an access token shaped like Supabase's, signed with the test secret."""
-    now = int(time.time())
-    sub = sub or str(uuid.uuid4())
-    claims = {
-        "sub": sub,
-        "email": email if email is not None else f"user-{sub[:8]}@example.com",
-        "aud": "authenticated",
-        "iss": token_issuer(),
-        "role": "authenticated",
-        "is_anonymous": False,
-        "iat": now,
-        "exp": now + 3600,
-    }
-    claims.update(overrides)
-    claims = {k: v for k, v in claims.items() if v is not None}
-    return jwt.encode(claims, settings.supabase_jwt_secret, algorithm="HS256")
+def reset_sessions() -> None:
+    _sessions.clear()
 
 
-def auth_headers(sub: str | None = None, email: str | None = None, **overrides) -> dict[str, str]:
-    return {"Authorization": f"Bearer {make_token(sub, email, **overrides)}"}
+def make_session(account_id: str | None = None, email: str | None = None, *, expired: bool = False) -> str:
+    """A session token for an account. The owner's ID gets the owner's address."""
+    account_id = account_id or str(uuid.uuid4())
+    if email is None:
+        email = OWNER_EMAIL if account_id == OWNER_ID else f"user-{account_id[:8]}@example.com"
+    token = secrets.token_urlsafe(32)
+    _sessions[token] = None if expired else Account(id=account_id, email=email)
+    return token
+
+
+def auth_headers(account_id: str | None = None, email: str | None = None, *,
+                 expired: bool = False) -> dict[str, str]:
+    return {"Authorization": f"Bearer {make_session(account_id, email, expired=expired)}"}
+
+
+async def account_for_session(token: str) -> Account:
+    if token not in _sessions:
+        raise SignInRefused("invalid_token")
+    account = _sessions[token]
+    if account is None:
+        raise SignInRefused("session_expired")
+    return account
+
+
+async def end_session(token: str) -> None:
+    _sessions.pop(token, None)

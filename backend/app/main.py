@@ -9,11 +9,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.router import api_router
+from app.api.router import api_router, public_router
 from app.auth import AuthMiddleware
 from app.config import DEFAULT_ANTHROPIC_BASE_URL, settings
 from app.middleware import BodyLimitMiddleware
-from app.services import document_store, spending
+from app.services import accounts, document_store, mailer, spending
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +41,11 @@ if settings.anthropic_base_url != DEFAULT_ANTHROPIC_BASE_URL:
         f"{DEFAULT_ANTHROPIC_BASE_URL}; refusing to start with a different provider host."
     )
 
+# A mail credential must never cross in clear, and the sign-in link must open
+# the real site over TLS.
+mailer.check_configuration()
+accounts.check_configuration()
+
 # /docs, /redoc, and /openapi.json publish exactly which routes exist --
 # including which ones spend money on the paid Anthropic model -- to
 # anyone who requests them. Disabled unless ENABLE_API_DOCS is set.
@@ -52,6 +57,7 @@ _docs_kwargs = (
 
 SPEND_SWEEP_SECONDS = 300
 UPLOAD_SWEEP_SECONDS = 60
+ACCOUNT_SWEEP_SECONDS = 3600
 
 
 async def _every(seconds: float, name: str, job) -> None:
@@ -71,10 +77,11 @@ async def _sweep_uploads() -> None:
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
     # Stale spending reservations (a crash mid-call) are settled in full, and
-    # expired uploads are deleted, at startup and periodically.
+    # expired uploads, links and sessions are deleted, at startup and periodically.
     tasks = [
         asyncio.create_task(_every(SPEND_SWEEP_SECONDS, "Spending sweep", spending.sweep_stale)),
         asyncio.create_task(_every(UPLOAD_SWEEP_SECONDS, "Upload sweep", _sweep_uploads)),
+        asyncio.create_task(_every(ACCOUNT_SWEEP_SECONDS, "Account sweep", accounts.sweep)),
     ]
     try:
         yield
@@ -124,6 +131,7 @@ async def request_validation_error(_request: Request, exc: RequestValidationErro
     return JSONResponse(status_code=422, content={"detail": _json_safe(jsonable_encoder(exc.errors()))})
 
 
+app.include_router(public_router)
 app.include_router(api_router)
 
 

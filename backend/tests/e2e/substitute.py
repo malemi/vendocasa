@@ -1,10 +1,10 @@
 """Deterministic stand-ins for the model provider and the public geocoders.
 
-The browser journeys (frontend/e2e/) run the real backend over HTTP against
-the local Supabase stack. Only two outside services are replaced: the model
-provider, by the scripted substitute below, and the public geocoders, by
-fixed coordinates for the two test addresses. Everything else is real: the
-accounts, the spending ledger, the valuation queries and the stream.
+The browser journeys (frontend/e2e/) run the real backend over HTTP. Only two
+outside services are replaced: the model provider, by the scripted substitute
+below, and the public geocoders, by fixed coordinates for the two test
+addresses. Everything else is real: the accounts and their emails, the spending
+ledger, the valuation queries and the stream.
 
 The substitute answers the exact test prompts in SCRIPT with a tool call.
 When a tool result comes back, it answers from the data the result carries,

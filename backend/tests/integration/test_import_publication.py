@@ -1,8 +1,7 @@
 """OMI import publication on real PostGIS (scripts/import_omi.py, migration 0005).
 
 Runs only when TEST_DATABASE_URL points at a disposable PostGIS database. The
-fixture creates the client roles and runs every migration, which also covers
-the M1 check that `alembic upgrade head` works on an empty database.
+fixture runs every migration on an empty database.
 """
 
 from __future__ import annotations
@@ -29,7 +28,6 @@ def db():
     with engine.begin() as conn:
         for schema in ("app", "omi"):
             conn.execute(text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
-        conn.execute(text((BACKEND_DIR / "sql" / "client_roles.sql").read_text()))
     init_schema(TEST_DATABASE_URL)  # every migration, on an empty database
     yield engine
     engine.dispose()

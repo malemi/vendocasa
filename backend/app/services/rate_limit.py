@@ -1,11 +1,16 @@
-"""Rate limiting for the chat and upload endpoints.
+"""Request limits held in process memory.
 
-Both endpoints require a verified account (backend/app/auth.py), and chat
-calls a paid Anthropic model. This module enforces three independent ceilings:
+Chat and upload require a verified account (backend/app/auth.py), and chat
+calls a paid Anthropic model. This module enforces three independent ceilings
+on them:
 
   - requests per minute, per identity
   - requests per day, per identity
   - Anthropic model calls per day, service-wide (a circuit breaker)
+
+It also limits, per client address, sign-in link requests and the attempts to
+use a link (backend/app/api/auth.py). The limits on sign-in emails, which must
+survive a restart, are in the database (backend/app/services/accounts.py).
 
 An "identity" is the pair (account ID, client IP). Both are checked
 independently and a request is blocked if either exceeds its ceiling. The
@@ -14,11 +19,10 @@ person who switches between several accounts from the same address, since
 the IP-keyed counters are untouched by a different account.
 
 Storage sits behind the `RateLimitStore` interface. `InMemoryRateLimitStore`
-is correct for a single worker process. Railway runs this backend as a
-single uvicorn worker (see `backend/Dockerfile` -- no `--workers` flag), so
-in-process storage is consistent for the whole deployment today. Swapping
-in a shared store (e.g. Redis) later means implementing `RateLimitStore`
-and changing the `rate_limiter` construction below -- no call site changes.
+is correct for a single worker process, which is what the deployment runs (the
+`Dockerfile` pins one uvicorn worker). Swapping in a shared store later means
+implementing `RateLimitStore` and changing the `rate_limiter` construction
+below -- no call site changes.
 """
 
 from __future__ import annotations
@@ -33,6 +37,8 @@ from fastapi import Request
 from app.config import settings
 
 _MINUTE = 60
+_FIVE_MINUTES = 5 * 60
+_HOUR = 60 * 60
 _DAY = 24 * 60 * 60
 
 _GLOBAL_MODEL_CALLS_KEY = "global:model_calls:day"
@@ -157,6 +163,24 @@ class RateLimiter:
             return RateLimitDecision(False, retry_after, "per-minute route limit exceeded")
         return RateLimitDecision(True)
 
+    def check_sign_in_request(self, ip: str) -> RateLimitDecision:
+        """Per-hour ceiling on sign-in link requests from one client address."""
+        allowed, retry_after = self._store.hit(
+            f"ip:{ip}:sign-in-link:hour", _HOUR, settings.sign_in_requests_per_ip_per_hour
+        )
+        if not allowed:
+            return RateLimitDecision(False, retry_after, "per-hour sign-in request limit exceeded")
+        return RateLimitDecision(True)
+
+    def check_sign_in_attempt(self, ip: str) -> RateLimitDecision:
+        """Ceiling on link verifications from one client address, every five minutes."""
+        allowed, retry_after = self._store.hit(
+            f"ip:{ip}:sign-in-verify", _FIVE_MINUTES, settings.sign_in_attempts_per_ip
+        )
+        if not allowed:
+            return RateLimitDecision(False, retry_after, "sign-in attempt limit exceeded")
+        return RateLimitDecision(True)
+
     def peek_global_model_calls(self) -> RateLimitDecision:
         """Check the global daily model-call ceiling without consuming it.
 
@@ -185,9 +209,9 @@ def get_client_ip(request: Request) -> str:
 
     Invariant: we only trust values the caller cannot have written under an
     appending proxy. `X-Forwarded-For` is a comma-separated list the caller
-    can prepend arbitrary entries to; an appending proxy (Railway's Envoy
-    edge included) puts the hop it actually observed at the END of the
-    header and leaves everything to its left as whatever the client sent.
+    can prepend arbitrary entries to; an appending proxy puts the hop it
+    actually observed at the END of the header and leaves everything to its
+    left as whatever the client sent.
     Trusting the LEFTMOST entry lets any caller pick its own rate-limit
     identity by sending a fake leftmost address and no cookie.
 

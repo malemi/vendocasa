@@ -1,11 +1,11 @@
 /**
- * Sign-in with an emailed link (Supabase Auth). New addresses are registered
- * by the same link; there is no password.
+ * Sign-in with an emailed link (backend/app/api/auth.py). New addresses are
+ * registered by the same link; there is no password.
  */
 
 import { useState } from "react";
-import { supabase } from "../../auth/supabase";
-import { SIGN_IN_UNAVAILABLE, signInErrorMessage } from "../../auth/signInErrors";
+import { errorMessage } from "../../api/refusals";
+import { requestLink } from "../../auth/session";
 import { Button } from "../ui/Button";
 
 interface SignInPanelProps {
@@ -22,19 +22,13 @@ export function SignInPanel({ notice }: SignInPanelProps) {
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!supabase) {
-      setError(SIGN_IN_UNAVAILABLE);
-      return;
-    }
     setError(null);
     setStep("sending");
-    const { error: authError } = await supabase.auth.signInWithOtp({
-      email: email.trim(),
-      options: { emailRedirectTo: window.location.origin, shouldCreateUser: true },
-    });
-    if (authError) {
+    try {
+      await requestLink(email.trim());
+    } catch (requestError) {
       setStep("form");
-      setError(signInErrorMessage(authError));
+      setError(errorMessage(requestError));
       return;
     }
     setStep("sent");

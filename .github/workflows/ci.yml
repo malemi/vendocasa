@@ -1,6 +1,6 @@
 # Backend tests (with a disposable PostGIS for the ledger and import tests),
 # frontend unit tests and the production build. No secrets: the model
-# provider and the identity service are deterministic test substitutes.
+# provider is a deterministic test substitute, and mail goes to a test server.
 name: CI
 
 on:

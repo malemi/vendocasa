@@ -63,8 +63,7 @@ def prepare_quotations(csv_path: str, semester: str) -> tuple[str, int]:
     # Strip whitespace from column names and all string values
     df.columns = df.columns.str.strip()
     for col in df.columns:
-        if df[col].dtype == object:
-            df[col] = df[col].str.strip()
+        df[col] = df[col].str.strip()  # every column is text (dtype=str)
 
     # Drop the trailing empty column from the trailing semicolon
     if df.columns[-1] == "" or df.columns[-1].startswith("Unnamed"):
@@ -209,8 +208,7 @@ def import_zone_descriptions(csv_path: str, semester: str) -> dict:
 
     df.columns = df.columns.str.strip()
     for col in df.columns:
-        if df[col].dtype == object:
-            df[col] = df[col].str.strip()
+        df[col] = df[col].str.strip()  # every column is text (dtype=str)
 
     # Drop trailing empty column
     if df.columns[-1] == "" or df.columns[-1].startswith("Unnamed"):

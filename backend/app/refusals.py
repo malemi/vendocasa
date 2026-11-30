@@ -14,6 +14,10 @@ REFUSAL_MESSAGES: dict[str, str] = {
     "session_expired": "La sessione è scaduta. Accedi di nuovo.",
     "invalid_token": "Accesso non valido. Accedi di nuovo.",
     "disposable_email": "Questo indirizzo email non è accettato. Usa un indirizzo personale.",
+    "invalid_email": "Controlla l'indirizzo email e riprova.",
+    "sign_in_limited": "Troppe richieste di accesso. Riprova tra qualche minuto.",
+    "sign_in_email_failed": "Non è stato possibile inviare il link. Riprova tra poco.",
+    "invalid_link": "Questo link non è più valido. Chiedine uno nuovo.",
     "auth_unavailable": "L'accesso è momentaneamente non disponibile. Riprova più tardi.",
     "owner_only": "Questa operazione è riservata al proprietario del servizio.",
     # Limits

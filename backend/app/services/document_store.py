@@ -1,14 +1,9 @@
 """
 In-memory document store for uploaded files (PDF, images).
 
-IMPORTANT: This store uses a module-level dict that does NOT survive process
-restarts. On platforms with multiple workers or auto-scaling (e.g., Railway
-with >1 worker), documents uploaded by one worker are invisible to others.
-Currently safe because Railway runs a single worker, but this is a latent
-limitation.
-
-For production use, consider Redis-backed or filesystem-backed storage.
-Documents expire after 30 minutes (STORE_TTL_SECONDS).
+This store is a module-level dict: it does not survive a restart, and a second
+worker would not see the first one's documents. The deployment runs a single
+worker (Dockerfile). Documents expire after 30 minutes (TTL_SECONDS).
 """
 
 from __future__ import annotations

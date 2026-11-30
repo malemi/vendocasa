@@ -1,8 +1,9 @@
 """Baseline: the OMI schema as the importer created it before migrations existed.
 
-Every statement is idempotent, so this migration is a no-op on a database
-that the importer already initialized (production) and creates the same
-objects on an empty database.
+Every statement is idempotent, so this migration creates the objects on an
+empty database and accepts one that the importer already initialized. The
+PostGIS extension needs a superuser: the server deployment's database image
+creates it (deploy/db/10-vendocasa.sh), and the statement here finds it.
 
 Revision ID: 0001
 Revises:

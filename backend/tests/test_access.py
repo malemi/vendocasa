@@ -7,7 +7,7 @@ without protection fails here.
 from __future__ import annotations
 
 import re
-import time
+import secrets
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +19,7 @@ from app.services.document_store import store_document
 from tests.auth_helpers import OWNER_ID, auth_headers
 from tests.fakes import FakeResponse
 
-PUBLIC_ROUTES = {("GET", "/api/health")}
+PUBLIC_ROUTES = {("GET", "/api/health"), ("POST", "/api/auth/link"), ("POST", "/api/auth/verify")}
 ACCOUNT_A = "aaaaaaaa-0000-4000-8000-00000000000a"
 ACCOUNT_B = "bbbbbbbb-0000-4000-8000-00000000000b"
 
@@ -63,21 +63,22 @@ def spies(client, fake_anthropic):
     yield SimpleNamespace(provider_calls=factory.instance.messages.calls, sessions=sessions)
 
 
+# Headers are built in the test: sessions live in the store of that test only.
 BAD_CREDENTIALS = [
-    pytest.param({}, ("not_authenticated", 401), id="no-token"),
-    pytest.param({"Authorization": "Basic abc"}, ("not_authenticated", 401), id="wrong-scheme"),
-    pytest.param({"Authorization": "Bearer not-a-jwt"}, ("invalid_token", 401), id="garbage"),
-    pytest.param(auth_headers(exp=int(time.time()) - 5), ("session_expired", 401), id="expired"),
-    pytest.param(auth_headers(aud="anon"), ("invalid_token", 401), id="wrong-audience"),
-    pytest.param(auth_headers(is_anonymous=True), ("invalid_token", 401), id="anonymous-user"),
-    pytest.param(auth_headers(email="x@mailinator.com"), ("disposable_email", 403), id="disposable"),
+    pytest.param(lambda: {}, ("not_authenticated", 401), id="no-token"),
+    pytest.param(lambda: {"Authorization": "Basic abc"}, ("not_authenticated", 401), id="wrong-scheme"),
+    pytest.param(lambda: {"Authorization": "Bearer not-a-token"}, ("invalid_token", 401), id="garbage"),
+    pytest.param(lambda: {"Authorization": f"Bearer {secrets.token_urlsafe(32)}"}, ("invalid_token", 401),
+                 id="unknown"),
+    pytest.param(lambda: auth_headers(expired=True), ("session_expired", 401), id="expired"),
+    pytest.param(lambda: auth_headers(email="x@mailinator.com"), ("disposable_email", 403), id="disposable"),
 ]
 
 
 @pytest.mark.parametrize(("method", "path"), PROTECTED)
 @pytest.mark.parametrize(("headers", "expected"), BAD_CREDENTIALS)
 def test_every_route_refuses_bad_credentials_before_any_work(client, spies, method, path, headers, expected):
-    response = client.request(method, path, headers=headers, json={"messages": []})
+    response = client.request(method, path, headers=headers(), json={"messages": []})
     code, status = expected
     assert response.status_code == status
     assert response.json()["detail"] == {"error": code, "message": REFUSAL_MESSAGES[code]}
