@@ -32,7 +32,7 @@ Scope: Current repository state, unresolved verification limits, and immediate n
 
 ## Unresolved
 
-- **Transaction records.** The records entered by hand exist only in the hosted Supabase database. They are neither read nor copied, so the new service starts with none, unless the operator exports them. If the hosted project was paused by 2026-09-09, its 90-day restore window may close by 2026-12-08.
+- **Transaction records.** On 2026-11-30 the operator deleted the hosted Supabase project, which held the only copy of the records entered by hand. The new service starts with none, so valuations show no comparables until the owner enters some.
 - **Operator-held inputs pending:**
   - the OMI archive, which the operator downloads with SPID;
   - a model-provider key, a mail account and the owner's email;
