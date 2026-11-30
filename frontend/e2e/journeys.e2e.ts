@@ -242,8 +242,6 @@ test("a link that could not be exchanged works when it is opened again, and is u
 
   await page.goto(link);
   await expect(page.getByText("Ciao! Sono il tuo consulente")).toBeVisible();
-  // Another account: the earlier conversation is not shown to it.
-  await expect(page.getByText("Risposta di prova.")).toHaveCount(0);
 
   // Leaving the home page and coming back does not exchange the link again.
   await page.keyboard.press("Escape");
@@ -254,6 +252,20 @@ test("a link that could not be exchanged works when it is opened again, and is u
   await page.getByRole("button", { name: "Valuta ora" }).first().click();
   await expect(page.getByRole("button", { name: "Esci" })).toBeVisible();
   expect(exchanges).toEqual([200]);
+});
+
+test("another account's link, opened in a signed-in tab, starts that account's own conversation", async () => {
+  await send("Domanda del secondo", 1);
+  await expect(page.getByText("Risposta di prova.")).toHaveCount(1);
+  const address = `terzo-${Date.now()}@vendocasa.test`;
+  await requestLink(address);
+  await page.goto(await signInLinkFor(address));
+  await expect
+    .poll(() => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "{}").account?.email, SESSION_KEY))
+    .toBe(address);
+  await expect(page.getByText("Ciao! Sono il tuo consulente")).toBeVisible();
+  await expect(page.getByText("Domanda del secondo")).toHaveCount(0);
+  await expect(page.getByText("Risposta di prova.")).toHaveCount(0);
 });
 
 test("the legal pages name this server, and no page loads anything from another origin", async () => {

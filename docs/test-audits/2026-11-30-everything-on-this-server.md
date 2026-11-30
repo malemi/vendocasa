@@ -64,11 +64,11 @@ The module ends: the backend's refusals carry their Italian messages.
 
 ### `frontend/e2e/journeys.e2e.ts` (8 journeys)
 
-Keep all eight. Three additions: the emailed link is opened in a tab that already shows the site; a used or altered link explains itself and offers a new one; a signed-out session's token is refused by the API when it is replayed. A tenth check watches every journey: the page requests nothing from another origin.
+Keep all eight. The first now opens the emailed link in a tab that already shows the site, and the sign-out one replays the signed-out session's token, which the API refuses. Four are new: a used or altered link explains itself and offers a new one, also in the tab that used it; a link that could not be exchanged works when it is opened again and is used once; another account's link, opened in a signed-in tab, starts that account's own conversation; and the last checks what every page of the run requested, none from another origin.
 
 ## New tests
 
-Each is kept for a rule of the plan or of the milestone review. The rule-removal run below shows, for each of 70 rules, that at least one test fails without it; it stops at the first failing test, so it does not show that a rule has only one.
+Each is kept for a rule of the plan or of the milestone review. The rule-removal runs below show, for each of 74 rules, that at least one test fails without it; they stop at the first failing test, so they do not show that a rule has only one.
 
 - `test_sign_in.py`: the routes, their order and their limits per client address, with the store and the mailer replaced; malformed bodies, which are neither echoed nor logged.
 - `test_mailer.py`: a real SMTP conversation with a small test server (`smtp_sink.py`), TLS included, and what each answer of the server means.
@@ -83,21 +83,22 @@ Each is kept for a rule of the plan or of the milestone review. The rule-removal
 
 Logs are in `/tmp/vendocasa-impl/E1/`. The database is the server deployment's own image (`deploy/db.Dockerfile`: PostgreSQL 17.12 with PostGIS 3.7), run with a read-only root and no capabilities, and the tests connect as the application's role, which is not a superuser.
 
-- **Backend.** 403 collected. Without a database, 346 pass and 57 skip (`backend-without-db.log`). With the database, 403 pass and none skips (`backend-with-db.log`).
+- **Backend.** 409 collected. Without a database, 352 pass and 57 skip (`backend-without-db.log`). With the database, 409 pass and none skips (`backend-with-db.log`).
 - **Frontend.** Vitest: 46 pass (`vitest.log`). `tsc` and the build pass (`build.log`). `npm audit`: 0 advisories (`npm-audit.log`).
-- **Browser journeys** on the development stack of `docker-compose.yml`: 11 pass (`playwright-dev-stack.log`). One of them observes every request of the run: none goes to another origin. The built files name other origins (license and documentation URLs inside the libraries, a link to GitHub, the SVG namespace), and load nothing from them.
-- **Rules removed one at a time** (`mutations.py`, `mutations.log`): each of 70 rules is disabled in a copy of the backend, and the tests named for it must fail. All 70 are caught. They are the rules of the accounts, the mailer, the routes, the middleware and the startup checks; the frontend's are in the journeys.
+- **Browser journeys** on the development stack of `docker-compose.yml`: 12 pass (`playwright-dev-stack.log`). One of them observes every request of the run: none goes to another origin. The built files name other origins (license and documentation URLs inside the libraries, a link to GitHub, the SVG namespace), and load nothing from them.
+- **Rules removed one at a time** (`mutations.py`, `mutations.log`): each of 70 rules is disabled in a copy of the backend, and the tests named for it must fail. All 70 are caught. Four more rules, and the six of the 70 that the second round's notes touch, are in `mutations-notes.log`, all caught. They are the rules of the accounts, the mailer, the routes, the middleware and the startup checks; the frontend's are in the journeys.
 - **Failing first.**
   - `test_quotation_csv.py` on the importer of `036641a`: both cases fail (`importer-on-unfixed-code.log`). Under the locked pandas 3.1.1 text columns are not of type `object`, so nothing was stripped, and a row with a padded `LinkZona` was dropped with a warning.
   - The first journey without the `hashchange` listener fails: the emailed link, opened in a tab that already shows the site, was ignored (`journey-without-hashchange.log`). The prototype of E1 had that defect.
   - The journey of used and altered links on the hook of `50eadd9` fails: a used link opened again in the same tab was answered from memory, with no reason shown (`journeys-on-50eadd9-hook.log`).
 - **Milestone review, round 1.** REVISE, with five blocking findings on `50eadd9`: an encoded word in an accepted address changed the message's To header; a malformed body could reach the log; a link's use held a database connection while it waited for another; settled link exchanges were reused; and sign-out shared the other routes' limit. Each is fixed with a test that fails without the fix (the rules above, and the journeys).
+- **Milestone review, round 2.** APPROVED on `7718d16`, with eight notes; the ones on this code are applied, with tests (the canonical sender, the Italian refusals of values that are too long, the sign-out quota, a message that cannot be written, the exact loopback origin, and another account's link opened in a signed-in tab).
 - **No address in the database's log.** The constraint tests make PostgreSQL refuse four rows; its log, with `log_error_verbosity=terse`, names no address.
 - **Dependencies.** Both Python locks lose exactly `pyjwt`, `cryptography`, `cffi` and `pycparser`, and gain and move nothing: 50 packages remain of the 54. The npm lock loses the seven `@supabase` packages and `iceberg-js`, gains the two font packages, and moves nothing.
 - **Search.** `supabase`, `gotrue`, `railway` and `vercel`, whatever their case, appear in none of E1's paths, except in entries of the disposable-domain list that contain one of the words.
 
 ## Accounting
 
-Of the 272 node IDs collected before, 52 end: 17 of the 18 in `test_auth.py`, the 5 of `test_supabase_stack.py`, and 30 of the route matrix (the audience and anonymous-user defects on 15 routes). 220 stay unchanged, and 183 are new. The matrix now has 96 cases: 16 protected routes, sign-out included, times 6 defects.
+Of the 272 node IDs collected before, 52 end: 17 of the 18 in `test_auth.py`, the 5 of `test_supabase_stack.py`, and 30 of the route matrix (the audience and anonymous-user defects on 15 routes). 220 stay unchanged, and 189 are new. The matrix now has 96 cases: 16 protected routes, sign-out included, times 6 defects.
 
 Four guarantees are lost on purpose, all of contracts that no longer exist: the claim cases (audience, issuer, anonymous, role), the signing-key cases, the client-role privileges, and the missing signing configuration. Every other one has its new home above.

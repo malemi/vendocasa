@@ -46,7 +46,8 @@ function HomePage() {
   // when the link was refused, on the sign-in panel, which says why.
   useEffect(() => {
     if (link.status !== "accepted" && link.status !== "refused") return;
-    setSignInNotice(link.status === "refused" ? link.message : null);
+    // With a session on this device there is no sign-in panel to show the reason on.
+    setSignInNotice(link.status === "refused" && !session ? link.message : null);
     handleOpenApp();
     // Run once per link, when its session or its refusal is known.
     // eslint-disable-next-line react-hooks/exhaustive-deps

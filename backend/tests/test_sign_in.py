@@ -33,7 +33,11 @@ def stubs(monkeypatch):
     async def send(recipient, token):
         calls.mails.append((recipient, token))
 
+    real_use_link = accounts.use_link
+
     async def use_link(token):
+        if not accounts._well_formed(token):
+            return await real_use_link(token)  # refused before any query
         calls.used.append(token)
         return NewSession("s" * 43, Account(id="id-1", email=ADDRESS))
 
@@ -169,6 +173,11 @@ def test_an_unusable_address_does_not_use_up_the_client_limit(client, stubs, mon
     for _ in range(3):
         _refused(client.post("/api/auth/link", json={"email": "mario"}), 400, "invalid_email")
     assert client.post("/api/auth/link", json={"email": ADDRESS}).status_code == 202
+
+
+def test_values_that_are_too_long_get_the_italian_refusals(client, stubs):
+    _refused(client.post("/api/auth/link", json={"email": "m" * 3_000 + "@example.com"}), 400, "invalid_email")
+    _refused(client.post("/api/auth/verify", json={"token": "t" * 3_000}), 400, "invalid_link")
 
 
 def test_a_link_is_exchanged_for_a_session(client, stubs):

@@ -80,7 +80,8 @@ def configured() -> bool:
 
 
 def check_configuration() -> None:
-    """Raise RuntimeError for a configuration that must not start."""
+    """Raise RuntimeError for a configuration that must not start, and put
+    SMTP_SENDER in its canonical form."""
     if settings.smtp_security not in SECURITY_MODES:
         raise RuntimeError(f"SMTP_SECURITY must be one of {', '.join(SECURITY_MODES)}")
     local = _LOOPBACK_ORIGIN.fullmatch(settings.public_url) is not None
@@ -88,7 +89,7 @@ def check_configuration() -> None:
         raise RuntimeError("PUBLIC_URL must be a bare https origin (http only on loopback)")
     if settings.smtp_sender:
         try:
-            normalize_email(settings.smtp_sender)
+            settings.smtp_sender = normalize_email(settings.smtp_sender)
         except InvalidEmail:
             raise RuntimeError("SMTP_SENDER must be a plain email address") from None
     if settings.smtp_security == "none" and not local:

@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app.api.quotas import sign_out_quota
 from app.auth import current_session_token
@@ -25,12 +25,14 @@ public_router = APIRouter()
 session_router = APIRouter()
 
 
+# No length bounds here: the 4 KiB body limit holds (app/middleware.py), and a
+# value that is too long is an invalid address or link, with its Italian message.
 class LinkRequest(BaseModel):
-    email: str = Field(max_length=320)
+    email: str
 
 
 class VerifyRequest(BaseModel):
-    token: str = Field(max_length=200)
+    token: str
 
 
 class SessionAccount(BaseModel):

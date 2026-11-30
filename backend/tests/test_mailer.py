@@ -124,6 +124,19 @@ async def test_a_recipient_that_a_header_would_change_is_never_sent(mail, recipi
 
 
 @pytest.mark.asyncio
+async def test_a_message_that_cannot_be_written_never_leaves(mail, monkeypatch):
+    def broken(self, *args, **kwargs):
+        raise UnicodeEncodeError("ascii", "x", 0, 1, "planted")
+
+    with smtp_sink() as sink:
+        mail(sink, "none", credential=False)
+        monkeypatch.setattr(email.message.EmailMessage, "as_bytes", broken)
+        with pytest.raises(mailer.DeliveryFailed) as info:
+            await mailer.send_sign_in_link(RECIPIENT, TOKEN)
+    assert info.value.certain and sink.transcript == []
+
+
+@pytest.mark.asyncio
 async def test_at_most_four_emails_leave_at_once(monkeypatch):
     monkeypatch.setattr(settings, "public_url", "https://vendocasa.example")
     monkeypatch.setattr(settings, "smtp_sender", "noreply@vendocasa.example")
@@ -211,6 +224,8 @@ LOCAL = {"public_url": "http://127.0.0.1:8098", "smtp_security": "none", "smtp_u
     {"smtp_security": "none", "smtp_user": "", "smtp_password": ""},  # the link itself would cross in clear
     {**LOCAL, "smtp_password": PASSWORD},
     {**LOCAL, "public_url": ""},
+    {**LOCAL, "public_url": "http://127.0.0.1.evil.example"},
+    {**LOCAL, "public_url": "http://localhost.evil.example"},
     {"public_url": "http://vendocasa.example"},
     {"public_url": "https://vendocasa.example/app"},
     {"public_url": "https://user@vendocasa.example"},
@@ -234,6 +249,13 @@ def test_an_unsafe_configuration_refuses_to_start(monkeypatch, unsafe):
         monkeypatch.setattr(settings, name, value)
     with pytest.raises(RuntimeError):
         mailer.check_configuration()
+
+
+def test_the_sender_is_put_in_its_canonical_form_at_startup(monkeypatch):
+    for name, value in {**SAFE, "smtp_sender": " Noreply@VendoCasa.example\n"}.items():
+        monkeypatch.setattr(settings, name, value)
+    mailer.check_configuration()
+    assert settings.smtp_sender == "noreply@vendocasa.example"
 
 
 def test_a_loopback_site_and_a_local_mail_catcher_are_allowed(monkeypatch):

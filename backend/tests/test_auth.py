@@ -103,6 +103,15 @@ def test_other_calls_never_keep_a_session_from_being_ended(client, monkeypatch):
     assert client.get("/api/coefficients", headers=headers).status_code == 401
 
 
+def test_sign_outs_have_a_limit_of_their_own(client, monkeypatch):
+    monkeypatch.setattr(settings, "route_requests_per_minute", 2)
+    account = "aaaa1111-0000-4000-8000-000000000001"
+    statuses = [client.post("/api/auth/sign-out", headers=auth_headers(account)).status_code for _ in range(3)]
+    assert statuses == [204, 204, 429]
+    other = "bbbb2222-0000-4000-8000-000000000002"
+    assert client.post("/api/auth/sign-out", headers=auth_headers(other)).status_code == 204
+
+
 def test_domain_candidates_cover_parent_domains():
     assert disposable_domains.email_domain_candidates("a@Mail.Tempmail.Example.") == [
         "mail.tempmail.example",
