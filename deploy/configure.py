@@ -6,7 +6,8 @@
 Asks for the Anthropic API key, the mail account that sends the sign-in links
 with its password (for Gmail, an app password), and the owner's address. The
 key and the password are typed hidden and never appear on a command line or on
-the screen. Pressing Enter keeps the value already configured.
+the screen, so it runs only in a terminal. Pressing Enter keeps the value
+already configured, and Ctrl-C leaves everything as it was.
 
 Before writing, it checks the mail login over TLS without sending anything, and
 the API key against Anthropic's free model list. It then writes
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import getpass
 import os
+import re
 import smtplib
 import ssl
 import sys
@@ -30,6 +32,8 @@ CONFIG = Path.home() / ".config" / "vendocasa"
 SECRETS = CONFIG / "secrets.env"
 MODELS_URL = "https://api.anthropic.com/v1/models?limit=1"
 TIMEOUT_SECONDS = 20
+# The backend checks addresses in full at startup (app/services/accounts.py).
+ADDRESS = re.compile(r"[^@\s,;<>\"]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+")
 
 
 class Refused(Exception):
@@ -64,8 +68,15 @@ def ask(label: str, current: str, *, hidden: bool = False, default: str = "") ->
     value = typed or current or default
     if not value:
         raise Refused(f"{label} is required; nothing changed")
-    if "'" in value or "\n" in value:
-        raise Refused(f"{label} contains a single quote or a newline; nothing changed")
+    if "'" in value or "\n" in value or value.endswith("\\"):
+        raise Refused(f"{label} contains a single quote or a newline, or ends with a backslash; nothing changed")
+    return value
+
+
+def ask_address(label: str, current: str, *, default: str = "") -> str:
+    value = ask(label, current, default=default)
+    if not value.isascii() or not ADDRESS.fullmatch(value):
+        raise Refused(f"{label}: not a usable email address; nothing changed")
     return value
 
 
@@ -80,8 +91,11 @@ def check_mail(host: str, port: int, security: str, user: str, password: str) ->
             if security == "starttls":
                 smtp.starttls(context=context)
             smtp.login(user, password)
+    except UnicodeError:
+        raise Refused("the mail account or its password has a character that a mail login cannot carry; "
+                      "nothing changed") from None
     except (smtplib.SMTPException, OSError) as exc:
-        raise Refused(f"the mail server refused the login ({type(exc).__name__}); nothing changed") from None
+        raise Refused(f"the mail login failed ({type(exc).__name__}); nothing changed") from None
 
 
 def check_key(key: str) -> None:
@@ -91,7 +105,7 @@ def check_key(key: str) -> None:
             pass
     except (urllib.error.URLError, OSError, ValueError) as exc:
         detail = f"HTTP {exc.code}" if isinstance(exc, urllib.error.HTTPError) else type(exc).__name__
-        raise Refused(f"Anthropic refused the API key ({detail}); nothing changed") from None
+        raise Refused(f"the API key check failed ({detail}); nothing changed") from None
 
 
 def write(values: dict[str, str]) -> None:
@@ -108,6 +122,10 @@ def write(values: dict[str, str]) -> None:
 
 
 def main() -> int:
+    if not sys.stdin.isatty():
+        print("configure.py: run it in a terminal on the server, where the key and the password are typed hidden",
+              file=sys.stderr)
+        return 1
     current = read_env(SECRETS)
     try:
         key = ask("Anthropic API key", current.get("ANTHROPIC_API_KEY", ""), hidden=True)
@@ -118,8 +136,10 @@ def main() -> int:
         host = ask("Mail server", current.get("SMTP_HOST", ""), default="smtp.gmail.com")
         port = ask("Port", current.get("SMTP_PORT", ""), default="587")
         security = ask("Security, starttls or tls", current.get("SMTP_SECURITY", ""), default="starttls")
-        sender = ask("Sender address", current.get("SMTP_SENDER", ""), default=user)
-        owner = ask("Owner's email address", current.get("OWNER_EMAIL", ""))
+        # Another account does not keep the sender of the previous one.
+        kept = current.get("SMTP_SENDER", "") if user == current.get("SMTP_USER") else ""
+        sender = ask_address("Sender address", kept, default=user)
+        owner = ask_address("Owner's email address", current.get("OWNER_EMAIL", ""))
         if not port.isdigit() or security not in ("starttls", "tls"):
             raise Refused("the port must be a number and the security starttls or tls; nothing changed")
         check_mail(host, int(port), security, user, password)
@@ -134,6 +154,9 @@ def main() -> int:
         write(values)
     except Refused as refused:
         print(f"configure.py: {refused}", file=sys.stderr)
+        return 1
+    except (KeyboardInterrupt, EOFError):
+        print("\nconfigure.py: interrupted; nothing changed", file=sys.stderr)
         return 1
     print(f"{SECRETS}: written, {', '.join(f'{k}({len(v)})' for k, v in values.items())}")
     return 0

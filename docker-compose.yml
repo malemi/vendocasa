@@ -3,6 +3,11 @@
 #
 # docker compose up -d
 # The mail catcher shows the messages at http://127.0.0.1:8025.
+
+# Compose would otherwise name the project after the directory, and the commands
+# above must never address a project of the server deployment (deploy/compose.sh).
+name: vendocasa-dev
+
 services:
   db:
     # The server deployment's database image: PostgreSQL with PostGIS.

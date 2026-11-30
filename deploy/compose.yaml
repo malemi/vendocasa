@@ -9,7 +9,8 @@
 # `docker compose config -q`: plain `config` prints the files' values.
 #
 # The rehearsal adds compose.rehearsal.yaml, and compose.harness.yaml for the
-# browser journeys.
+# browser journeys. Images come from deploy/build.sh only: it adds
+# compose.build.yaml, and a service whose image is missing fails.
 
 x-logging: &logging
   driver: json-file
@@ -28,9 +29,7 @@ services:
   db:
     <<: *hardening
     image: vendocasa-db:${DB_TAG:-unbuilt}
-    build:
-      context: ..
-      dockerfile: deploy/db.Dockerfile
+    pull_policy: never
     # POSTGRES_PASSWORD (the superuser's, used by nobody over the network) and
     # APP_DB_PASSWORD (role vendocasa).
     env_file: ["${VENDOCASA_SECRETS_DIR:?}/db.env"]
@@ -53,9 +52,7 @@ services:
   backend:
     <<: *hardening
     image: vendocasa-backend:${BACKEND_TAG:-unbuilt}
-    build:
-      context: ..
-      dockerfile: Dockerfile
+    pull_policy: never
     depends_on:
       db: {condition: service_healthy}
     # DATABASE_URL, ANTHROPIC_API_KEY, OWNER_EMAIL and the SMTP settings.
@@ -77,9 +74,7 @@ services:
   web:
     <<: *hardening
     image: vendocasa-web:${WEB_TAG:-unbuilt}
-    build:
-      context: ..
-      dockerfile: deploy/web.Dockerfile
+    pull_policy: never
     # No start-up dependency: an upstream that is not ready answers 502 until it is.
     environment:
       TRUSTED_PROXY: ${EDGE_GATEWAY:?}/32
@@ -95,7 +90,7 @@ services:
       timeout: 3s
       retries: 5
 
-  # The OMI import, run by hand: deploy/compose.sh <project> run --rm import.
+  # The OMI import, run by hand through deploy/import.sh.
   # It runs as the host user who owns the private archive folder, reads the
   # archives read-only, extracts each one under OMI_WORK_DIR, and reaches only
   # the database.
@@ -103,6 +98,7 @@ services:
     <<: *hardening
     profiles: ["import"]
     image: vendocasa-backend:${BACKEND_TAG:-unbuilt}
+    pull_policy: never
     command: ["python", "-m", "scripts.import_omi", "/archives"]
     restart: "no"
     depends_on:

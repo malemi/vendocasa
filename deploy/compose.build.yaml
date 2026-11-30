@@ -1,0 +1,18 @@
+# How the images are built. Only deploy/build.sh adds this file, through
+# deploy/compose.sh with VENDOCASA_BUILD=1.
+
+services:
+  db:
+    build:
+      context: ..
+      dockerfile: deploy/db.Dockerfile
+
+  backend:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile

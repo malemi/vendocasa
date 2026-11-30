@@ -186,7 +186,8 @@ def import_semester(engine, semester: str, zip_path: Path) -> dict:
 def discover_and_import_all(data_dir: str, db_url: str) -> int:
     """Scan data_dir for OMI zip files and import every semester not yet complete.
 
-    Returns the number of semesters that failed (each one rolled back).
+    Returns the number of failures: semesters that failed (each one rolled
+    back), and archives whose semester could not be read.
     """
     data_path = Path(data_dir)
     zip_files = sorted(data_path.glob("*.zip"))
@@ -203,6 +204,7 @@ def discover_and_import_all(data_dir: str, db_url: str) -> int:
 
     # Group zips by semester (detected from the CSV filenames inside)
     semester_zips: dict[str, list[Path]] = {}
+    failures = 0
     for zf in zip_files:
         with ZipFile(zf, "r") as z:
             for name in z.namelist():
@@ -211,11 +213,11 @@ def discover_and_import_all(data_dir: str, db_url: str) -> int:
                     semester_zips.setdefault(sem, []).append(zf)
                     break
             else:
-                logger.warning(f"Could not determine semester for {zf.name} -- skipping")
+                logger.error(f"Could not determine the semester of {zf.name}; not importing it")
+                failures += 1
 
     logger.info(f"Detected semesters: {sorted(semester_zips.keys())}")
     engine = create_engine(_sync_url(db_url))
-    failures = 0
     try:
         for semester in sorted(semester_zips):
             if semester in complete:
@@ -246,7 +248,7 @@ def discover_and_import_all(data_dir: str, db_url: str) -> int:
     finally:
         engine.dispose()
 
-    logger.info(f"Import finished with {failures} failed semesters")
+    logger.info(f"Import finished with {failures} failures")
     return failures
 
 

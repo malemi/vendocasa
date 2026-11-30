@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
 """Search kept evidence for a VendoCasa project's secret values.
 
-    deploy/scan_evidence.py <vendocasa|vendocasa-rehearsal> <path> [<path>...]
+    deploy/scan_evidence.py <vendocasa-live|vendocasa-rehearsal> <path> [<path>...]
 
 The values are the project's generated database passwords
 (~/.config/vendocasa/<project>/generated.env) and, for production, the
 operator's provider key and mail password (~/.config/vendocasa/secrets.env).
-Every file under the given paths is read as bytes. The scan prints only file names and match counts, never a value,
-and exits with 1 when it finds any. Python standard library only.
+Every file under the given paths is read as bytes, and each value is looked for
+as it is, percent-encoded, and base64-encoded, as a mail login would carry it.
+
+Prints only file names and match counts, never a value. Exit status 1 when it
+finds any; 2 when it could not search: a value it should know is missing or too
+short to look for, a path does not exist, or no file was there to read. Python
+standard library only.
 """
 
 from __future__ import annotations
 
+import base64
 import sys
+import urllib.parse
 from pathlib import Path
 
 CONFIG = Path.home() / ".config" / "vendocasa"
-MIN_LENGTH = 12  # shorter values are placeholders, not secrets
+GENERATED = ("POSTGRES_PASSWORD", "APP_DB_PASSWORD")
+OPERATOR = ("ANTHROPIC_API_KEY", "SMTP_PASSWORD")
+MIN_LENGTH = 6  # a shorter value would be found by chance
 
 
 def read_env(path: Path) -> dict[str, str]:
@@ -33,36 +42,59 @@ def read_env(path: Path) -> dict[str, str]:
     return values
 
 
-def secret_values(project: str) -> dict[str, bytes]:
+def secret_values(project: str) -> dict[str, str]:
     generated = read_env(CONFIG / project / "generated.env")
-    found = {name: generated.get(name, "") for name in ("POSTGRES_PASSWORD", "APP_DB_PASSWORD")}
-    missing = [name for name, value in found.items() if not value]
-    if project == "vendocasa":
+    found = {name: generated.get(name, "") for name in GENERATED}
+    if project == "vendocasa-live":
         operator = read_env(CONFIG / "secrets.env")
-        for name in ("ANTHROPIC_API_KEY", "SMTP_PASSWORD"):
-            found[name] = operator.get(name, "")
-    if missing:
-        raise SystemExit(f"scan_evidence.py: {', '.join(missing)} not found for {project}")
-    return {name: value.encode() for name, value in found.items() if len(value) >= MIN_LENGTH}
+        found |= {name: operator.get(name, "") for name in OPERATOR}
+    for name, value in found.items():
+        if not value:
+            raise SystemExit(f"scan_evidence.py: {name} of {project} not found: nothing was searched")
+        if len(value) < MIN_LENGTH:
+            raise SystemExit(f"scan_evidence.py: {name} is too short to search for: nothing was searched")
+    return found
+
+
+def forms(value: str) -> set[bytes]:
+    """The value as it is, percent-encoded, and inside any base64 text."""
+    raw = value.encode()
+    encoded = {raw, urllib.parse.quote(value, safe="").encode()}
+    for offset in range(3):  # where the value starts within a group of three bytes
+        text = base64.b64encode(b"\0" * offset + raw)
+        # Leave out the characters that also depend on the bytes around the value.
+        start = (offset * 8 + 5) // 6
+        end = (offset + len(raw)) * 8 // 6
+        encoded.add(text[start:end])
+    return encoded
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 2:
-        print(__doc__.strip().splitlines()[2].strip(), file=sys.stderr)
+    if len(argv) < 2 or argv[0] not in ("vendocasa-live", "vendocasa-rehearsal"):
+        print("usage: deploy/scan_evidence.py <vendocasa-live|vendocasa-rehearsal> <path> [<path>...]", file=sys.stderr)
         return 2
-    values = secret_values(argv[0])
-    files = 0
-    hits = 0
+    try:
+        values = {name: forms(value) for name, value in secret_values(argv[0]).items()}
+    except SystemExit as refused:
+        print(refused, file=sys.stderr)
+        return 2
+    files = hits = 0
     for root in map(Path, argv[1:]):
+        if not root.exists():
+            print(f"scan_evidence.py: {root} does not exist", file=sys.stderr)
+            return 2
         for path in [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file()):
             files += 1
             data = path.read_bytes()
-            for name, value in values.items():
-                count = data.count(value)
+            for name, variants in values.items():
+                count = sum(data.count(variant) for variant in variants)
                 if count:
                     hits += count
                     print(f"FOUND {name} x{count} in {path}")
     print(f"scan_evidence.py: {len(values)} secret values searched in {files} files; {hits} matches")
+    if not files:
+        print("scan_evidence.py: no file to search", file=sys.stderr)
+        return 2
     return 1 if hits else 0
 
 

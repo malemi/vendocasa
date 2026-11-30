@@ -2,7 +2,7 @@
 # Build one of a project's images on Docker's default builder, or reuse an image
 # that was built from the same inputs.
 #
-#   deploy/build.sh <vendocasa|vendocasa-rehearsal> <backend|web|db> [--rebuild|--reuse-only]
+#   deploy/build.sh <vendocasa-live|vendocasa-rehearsal> <backend|web|db> [--rebuild|--reuse-only]
 #
 # Images carry no project value, so both projects share them. Each is tagged
 # vendocasa-<target>:<commit>, the commit it was built from. When the worktree is

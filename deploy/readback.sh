@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Read back a VendoCasa project's running containers, without secrets.
 #
-#   deploy/readback.sh <vendocasa|vendocasa-rehearsal>
+#   deploy/readback.sh <vendocasa-live|vendocasa-rehearsal>
 #
-# For each container, only named `docker inspect` fields: user, read-only
+# For each container, only named `docker inspect` fields: image and its ID (the
+# one it runs, and the one its tag names now, which must be the same), user, read-only
 # root, capabilities, security options, memory and process limits, log
 # driver and caps, networks and published ports. Never the environment, which
 # holds the secrets. Then the attributes of the database's login roles, its
@@ -22,13 +23,21 @@ if [ -z "$containers" ]; then
 fi
 
 format='{{.Name}}
+  image={{.Config.Image}} id={{.Image}}
   user={{.Config.User}} read_only={{.HostConfig.ReadonlyRootfs}} cap_drop={{json .HostConfig.CapDrop}} cap_add={{json .HostConfig.CapAdd}}
   security_opt={{json .HostConfig.SecurityOpt}} memory={{.HostConfig.Memory}} pids_limit={{.HostConfig.PidsLimit}} network_mode={{.HostConfig.NetworkMode}}
   log={{.HostConfig.LogConfig.Type}} {{json .HostConfig.LogConfig.Config}}
   networks={{range $name, $net := .NetworkSettings.Networks}}{{$name}}({{$net.IPAddress}}) {{end}}
   ports={{json .HostConfig.PortBindings}}'
+status=0
 for id in $containers; do
   docker inspect --format "$format" "$id"
+  running=$(docker inspect --format '{{.Image}}' "$id")
+  image=$(docker inspect --format '{{.Config.Image}}' "$id")
+  if [ "$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null)" != "$running" ]; then
+    echo "  MISMATCH: $image now names another image"
+    status=1
+  fi
 done
 
 echo
@@ -70,3 +79,4 @@ fi
 echo
 echo "published ports:"
 for id in $containers; do docker port "$id" | sed "s|^|  $(docker inspect --format '{{.Name}}' "$id") |"; done
+exit "$status"

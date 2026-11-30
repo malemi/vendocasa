@@ -3,7 +3,7 @@
 
     deploy/check_deployment.py --project vendocasa-rehearsal --base-url http://127.0.0.1:8098 \
         --account-domain vendocasa.test --mailpit http://127.0.0.1:8096
-    deploy/check_deployment.py --project vendocasa --base-url https://<hostname> \
+    deploy/check_deployment.py --project vendocasa-live --base-url https://<hostname> \
         --account-domain <a domain the operator controls>
 
 Requests go to --base-url, the first proxy: the rehearsal's stand-in, or the
@@ -119,7 +119,9 @@ class Operator:
                          "sql")
 
     def restart_backend(self) -> None:
-        self._run(["up", "-d", "--no-deps", "--force-recreate", "--wait", "backend"], "backend restart")
+        # The same container, so that the log of what came before stays searchable.
+        self._run(["restart", "backend"], "backend restart")
+        self._run(["up", "-d", "--no-deps", "--no-recreate", "--wait", "backend"], "backend start")
 
     def routes(self) -> list[tuple[str, str]]:
         # The generated OpenAPI schema lists every route however routers are

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -95,6 +96,18 @@ def test_a_failed_import_leaves_the_previous_data_current(clean, tmp_path):
         import_semester(clean, SEMESTER, make_archive(tmp_path, "broken.zip", valori=broken))
     assert scalar(clean, "SELECT count(*) FROM omi.quotations WHERE semester = :s", s=SEMESTER) == 3
     assert scalar(clean, "SELECT count(*) FROM omi.semester_import WHERE semester = :s", s=SEMESTER) == 1
+
+
+def test_an_archive_whose_semester_cannot_be_read_is_a_failure(clean, tmp_path):
+    from scripts.import_omi import discover_and_import_all
+
+    make_archive(tmp_path)
+    with ZipFile(tmp_path / "omi_2030_1.zip", "w") as archive:
+        archive.writestr("leggimi.txt", "no CSV file names a semester here")
+    assert discover_and_import_all(str(tmp_path), TEST_DATABASE_URL) == 1
+    assert scalar(clean, "SELECT count(*) FROM omi.semester_import WHERE status = 'complete'") == 1
+    # Also when every readable semester is already complete.
+    assert discover_and_import_all(str(tmp_path), TEST_DATABASE_URL) == 1
 
 
 def test_a_rejected_zone_row_rolls_the_semester_back_and_names_it(clean, tmp_path, monkeypatch):

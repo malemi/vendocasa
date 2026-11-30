@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Search a running VendoCasa project for values that must not be there.
 
-    deploy/search_absent.py <vendocasa|vendocasa-rehearsal> [<evidence path> ...]
+    deploy/search_absent.py <vendocasa-live|vendocasa-rehearsal> [<evidence path> ...]
 
 - Container logs (the rehearsal's mail catcher excepted): sign-in link and
   session tokens, email addresses and tax codes.
@@ -13,32 +13,43 @@
   its archives after the person who downloads them).
 - The evidence paths: tokens and tax codes.
 
-A token is 43 base64url characters standing alone. Each search first finds a
-value planted for it: a line in the backend's log, and a row, deleted again, in
-omi.transactions, which has no zone and so never reaches a valuation. A search
-that misses its planted value fails. Prints names and counts, never a value.
-Exit status 1 when anything is found or a search cannot find its planted value.
+A token is 43 base64url characters standing alone, or any 43 in a row whose hash
+the database holds. Text is searched as it is and decoded: percent-encoding,
+quoted-printable and its line breaks, and the escapes of a quoted Python string,
+so that an email in a log is read as the recipient would. Tax codes are searched
+in either letter case.
+
+Each search first finds values planted for it: lines in the backend's log, plain
+and encoded, and a row, deleted again, in omi.transactions, which has no zone and
+so never reaches a valuation. A search that misses its planted value fails.
+Prints names and counts, never a value. Exit status 1 when anything is found or a
+search cannot find its planted value; 2 when an evidence path does not exist.
 Python standard library only.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
+import quopri
 import re
 import secrets
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 # Compose names its one-off containers vendocasa-..., and some names have 43 characters.
 TOKEN = re.compile(rb"(?<![A-Za-z0-9_-])(?!vendocasa-)[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
+RUN = re.compile(rb"[A-Za-z0-9_-]{43,}")
 PLANTED_LINE = re.compile(rb"(?m)^planted-[0-9a-f]{8} .*$")
 ADDRESS = re.compile(rb"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
-TAX_CODE = re.compile(rb"(?<![A-Z0-9])[A-Z]{6}[0-9]{2}[A-Z][0-9]{2}[A-Z][0-9]{3}[A-Z](?![A-Z0-9])")
-TAX_CODE_SQL = "(?<![A-Z0-9])[A-Z]{6}[0-9]{2}[A-Z][0-9]{2}[A-Z][0-9]{3}[A-Z](?![A-Z0-9])"
+TAX_CODE = re.compile(rb"(?i)(?<![A-Z0-9])[A-Z]{6}[0-9]{2}[A-Z][0-9]{2}[A-Z][0-9]{3}[A-Z](?![A-Z0-9])")
+TAX_CODE_SQL = "(?<![A-Za-z0-9])[A-Za-z]{6}[0-9]{2}[A-Za-z][0-9]{2}[A-Za-z][0-9]{3}[A-Za-z](?![A-Za-z0-9])"
 PLANTED_NAME = "QIP1_AAAAAA00A00A000A.zip"  # as the Agenzia names an archive
+PATTERNS = {"token": TOKEN, "address": ADDRESS, "tax code": TAX_CODE}
 ROWS_SQL = (
     "SELECT n.nspname || '.' || c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
     "WHERE n.nspname IN ('app', 'omi') AND c.relkind = 'r' ORDER BY 1"
@@ -95,8 +106,30 @@ class Project:
         return max((directory / self.name).glob(f"{mode}-*.dump"))
 
 
-def found(data: bytes, *patterns: re.Pattern[bytes]) -> int:
-    return sum(len(pattern.findall(data)) for pattern in patterns)
+def readings(data: bytes) -> list[bytes]:
+    """The data as it is, and as an email client or a browser would read it."""
+    plain = data.replace(b"\\r\\n", b"\n").replace(b"\\n", b"\n")  # escapes of a quoted Python string
+    return [data, urllib.parse.unquote_to_bytes(data), quopri.decodestring(plain)]
+
+
+def found(data: bytes, *names: str) -> int:
+    """Matches of the named patterns, in whichever reading shows most."""
+    return sum(max(len(PATTERNS[name].findall(reading)) for reading in readings(data)) for name in names)
+
+
+def known_tokens(data: bytes, hashes: set[bytes]) -> int:
+    """Any 43 characters in a row whose hash the database holds, whatever surrounds them."""
+    count = 0
+    for reading in readings(data):
+        for run in RUN.findall(reading):
+            count += sum(hashlib.sha256(run[i:i + 43]).digest() in hashes for i in range(len(run) - 42))
+    return count
+
+
+def token_hashes(project: Project) -> set[bytes]:
+    rows = project.sql("SELECT encode(token_hash, 'hex') FROM app.session "
+                       "UNION ALL SELECT encode(token_hash, 'hex') FROM app.sign_in_link").decode().split()
+    return {bytes.fromhex(row) for row in rows}
 
 
 def stored(project: Project) -> int:
@@ -105,24 +138,40 @@ def stored(project: Project) -> int:
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in ("vendocasa", "vendocasa-rehearsal"):
-        print("usage: deploy/search_absent.py <vendocasa|vendocasa-rehearsal> [<evidence path> ...]", file=sys.stderr)
+    if not argv or argv[0] not in ("vendocasa-live", "vendocasa-rehearsal"):
+        print("usage: deploy/search_absent.py <vendocasa-live|vendocasa-rehearsal> [<evidence path> ...]",
+              file=sys.stderr)
         return 2
+    for root in map(Path, argv[1:]):
+        if not root.exists():
+            print(f"search_absent.py: {root} does not exist", file=sys.stderr)
+            return 2
     project = Project(argv[0])
     token = secrets.token_urlsafe(32)
     mark = f"planted-{secrets.token_hex(4)}"
     containers = {service: cid for service, cid in project.containers().items() if service != "mailpit"}
 
-    # Logs: a planted line, which a later run leaves out, and then what the rest holds.
-    subprocess.run(["docker", "exec", containers["backend"], "sh", "-c",
-                    f"echo '{mark} {token} planted@example.test {PLANTED_NAME}' > /proc/1/fd/1"], check=True)
+    # Logs: planted lines, which a later run leaves out, and then what the rest holds. The
+    # encoded one is how smtplib prints the sign-in message: a quoted Python string in
+    # quoted-printable, with a soft line break inside the token.
+    plain = f"{mark} {token} planted@example.test {PLANTED_NAME}"
+    encoded = (f"{mark} send: b'=23accesso=3D{token[:20]}=\\r\\n{token[20:]}\\r\\n' "
+               f"to=planted%40example.test {PLANTED_NAME.lower()}")
+    for line in (plain, encoded):
+        subprocess.run(["docker", "exec", "-i", containers["backend"], "sh", "-c", "cat > /proc/1/fd/1"],
+                       input=line.encode() + b"\n", check=True)
     planted_lines = [line for line in project.logs(containers["backend"]).splitlines()
                      if line.startswith(mark.encode())]
-    report(len(planted_lines) == 1
-           and all(found(planted_lines[0], pattern) == 1 for pattern in (TOKEN, ADDRESS, TAX_CODE)),
-           "the log search finds its planted token, address and tax code", f"{len(planted_lines)} line")
-    held = {service: found(PLANTED_LINE.sub(b"", project.logs(cid)), TOKEN, ADDRESS, TAX_CODE)
-            for service, cid in containers.items()}
+    report(len(planted_lines) == 2 and all(found(line, name) == 1 for line in planted_lines for name in PATTERNS),
+           "the log search finds its planted token, address and tax code, plain and encoded",
+           f"{len(planted_lines)} lines")
+    planted_hash = {hashlib.sha256(token.encode()).digest()}
+    report(all(known_tokens(line, planted_hash) for line in planted_lines)
+           and known_tokens(b"x" + token.encode() + b"y", planted_hash) > 0,
+           "the search by hash finds a token inside other text", f"{len(planted_lines)} lines")
+    hashes = token_hashes(project)
+    logs = {service: PLANTED_LINE.sub(b"", project.logs(cid)) for service, cid in containers.items()}
+    held = {service: found(data, *PATTERNS) + known_tokens(data, hashes) for service, data in logs.items()}
     report(not any(held.values()), "no token, address or tax code in the container logs",
            ", ".join(f"{service} {count}" for service, count in sorted(held.items())))
 
@@ -132,8 +181,7 @@ def main(argv: list[str]) -> int:
             project.sql("INSERT INTO omi.transactions (municipality, notes) "
                         f"VALUES ('{mark}', '{token} {PLANTED_NAME}')")
             planted = project.backup("daily", directory)
-            report(found(project.decompressed(planted), TOKEN) == 1
-                   and found(project.decompressed(planted), TAX_CODE) == 1,
+            report(all(found(project.decompressed(planted), name) == 1 for name in ("token", "tax code")),
                    "the dump search finds its planted token and tax code", planted.name)
             report(stored(project) == 1, "the search of stored rows finds its planted tax code", "1 expected")
         finally:
@@ -146,8 +194,8 @@ def main(argv: list[str]) -> int:
             report(False, f"a {mode} dump to search", f"none in {backups}")
             continue
         data = project.decompressed(dumps[-1])
-        report(found(data, TOKEN, TAX_CODE) == 0, f"no token and no tax code in {dumps[-1].name}",
-               f"{len(data)} bytes searched")
+        report(found(data, "token", "tax code") + known_tokens(data, hashes) == 0,
+               f"no token and no tax code in {dumps[-1].name}", f"{len(data)} bytes searched")
         listing = project.listing(dumps[-1]).decode()
         carried = [line for line in listing.splitlines()
                    if "TABLE DATA" in line and ("app session" in line or "app sign_in_link" in line)]
@@ -161,13 +209,13 @@ def main(argv: list[str]) -> int:
         for path in [root] if root.is_file() else sorted(p for p in root.rglob("*") if p.is_file()):
             files += 1
             data = path.read_bytes()
-            for name, pattern in (("token", TOKEN), ("tax code", TAX_CODE)):
-                matches = len(pattern.findall(data))
+            for name, matches in (("token", found(data, "token") + known_tokens(data, hashes)),
+                                  ("tax code", found(data, "tax code"))):
                 if matches:
                     hits += matches
                     print(f"  {name} x{matches} in {path}")
     if argv[1:]:
-        report(hits == 0, "no token and no tax code in the evidence", f"{files} files")
+        report(hits == 0 and files > 0, "no token and no tax code in the evidence", f"{files} files")
     print(f"{len(failures)} failed", flush=True)
     return 1 if failures else 0
 
