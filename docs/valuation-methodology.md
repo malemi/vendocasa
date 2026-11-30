@@ -129,13 +129,12 @@ The basic estimate uses zone averages, which can significantly undervalue (or ov
   - Noise: very silent = +3%
   - Common areas: needs maintenance = -2%
   - **Total coefficient: +21%**
-- **Adjusted midpoint**: 7,700 * 1.21 = ~9,317 EUR/m2 (high end)
-- **Alternative approach**: Use 4th floor benchmark (8,536 EUR/m2), adjust -1% floor + 2% silence = 8,620 EUR/m2
-- **Total estimate**: ~535,000 EUR
+- **Adjusted midpoint**: 7,700 * 1.21 = 9,317 EUR/m2
+- **Total estimate**: 577,654 EUR (midpoint)
 
 ## Location Precision
 
-A geocoder result is `exact` only for a building-level match: a house number in Photon or Nominatim, or `ROOFTOP` in Google. When the result is approximate, or when the address falls outside every zone and the nearest zone within 200 m is used, the valuation card tells the user in Italian. The agent asks for a missing house number instead of inventing one, because an invented number would make an approximate location look exact.
+A geocoder result is `exact` only for a building-level match: a house number or a house in Photon, a house or a building in Nominatim, or `ROOFTOP` in Google. When the result is approximate, or when the address falls outside every zone and the nearest zone within 200 m is used, the valuation card tells the user in Italian. The agent asks for a missing house number instead of inventing one, because an invented number would make an approximate location look exact.
 
 ## Benchmark Comparison
 
@@ -160,7 +159,7 @@ Manually entered transaction data from the Agenzia's "Valori Dichiarati" viewer 
 - Cross-check whether the OMI range is realistic for the specific zone
 - Calculate actual EUR/m2 from declared prices (price / cadastral m2 or estimated from vani)
 - Show recent market activity in the zone
-- **Anchor the enhanced estimate** against real-world data
+- **Compare the enhanced estimate** with real-world data; it is never changed by it
 
 The EUR/m2 from comparables may fall inside or outside the OMI range. Significant deviations may indicate:
 - The property was sold above/below market (renovation, distressed sale, etc.)

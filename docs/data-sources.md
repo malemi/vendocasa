@@ -162,11 +162,7 @@ Current format. `LINKZONA` is empty; zone identification is via `CODCOM` (Belfio
 
 Note: KMLs use `<Data>` elements (not `<SimpleData>` as in some KML schemas).
 
-### Semester Detection from KML
-
-The `<Document><name>` element contains: `"AGRIGENTO (AG) Anno/Semestre 2025/1 generato il ..."`
-
-Parse with regex: `Anno/Semestre\s+(\d{4})/(\d)` -> year, semester number.
+The `<Document><name>` element also names the semester (`"AGRIGENTO (AG) Anno/Semestre 2025/1 generato il ..."`); the importer reads the semester from the CSV names.
 
 ### Encoding
 

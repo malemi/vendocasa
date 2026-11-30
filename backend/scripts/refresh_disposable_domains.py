@@ -6,7 +6,9 @@ The backend reloads its cached copy within an hour (app/services/disposable_doma
 
 Usage (from backend/, with DATABASE_URL set or in .env):
     python -m scripts.refresh_disposable_domains
-    python -m scripts.refresh_disposable_domains --file-only   # skip the database
+    python -m scripts.refresh_disposable_domains --file-only    # skip the database
+    python -m scripts.refresh_disposable_domains --table-only   # skip the file: on the
+                                                                # server, the image is read-only
 """
 
 from __future__ import annotations
@@ -67,17 +69,20 @@ def replace_table(database_url: str, domains: list[str]) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--file-only", action="store_true", help="update the file, not the database")
+    only = parser.add_mutually_exclusive_group()
+    only.add_argument("--file-only", action="store_true", help="update the file, not the database")
+    only.add_argument("--table-only", action="store_true", help="update the database, not the file")
     args = parser.parse_args()
 
     domains = fetch_domains()
-    write_file(domains)
-    print(f"Wrote {len(domains)} domains to {DOMAINS_FILE}")
+    if not args.table_only:
+        write_file(domains)
+        print(f"Wrote {len(domains)} domains to {DOMAINS_FILE}")
     if not args.file_only:
         from app.config import settings
 
         replace_table(settings.database_url, domains)
-        print("Replaced app.disposable_email_domains")
+        print(f"Replaced app.disposable_email_domains: {len(domains)} domains")
     return 0
 
 

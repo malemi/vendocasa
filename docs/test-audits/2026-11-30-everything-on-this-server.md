@@ -76,6 +76,7 @@ Each is kept for a rule of the plan or of the milestone review. The rule-removal
 - `integration/test_accounts.py`: links, email limits and sessions on real PostgreSQL, as the application's own role.
 - `test_quotation_csv.py`: padded values in the two OMI files.
 - `integration/test_import_publication.py`: one case, from the deployment's review: an archive whose semester cannot be read is a failure, also when every readable semester is complete.
+- `test_refresh_domains.py`: three cases, from the documentation's review: the list of disposable domains can be refreshed on the server, whose image is read-only, with `--table-only`. On the script before it, that mode does not exist.
 - `session.test.ts`: the session on the device and the link in the address bar.
 
 `conftest.py` now points the application's own engine at nothing. Before, the periodic jobs that every test of the app starts ran on the developer's database when one was listening.
@@ -84,7 +85,7 @@ Each is kept for a rule of the plan or of the milestone review. The rule-removal
 
 Logs are in `/tmp/vendocasa-impl/E1/`. The database is the server deployment's own image (`deploy/db.Dockerfile`: PostgreSQL 17.12 with PostGIS 3.7), run with a read-only root and no capabilities, and the tests connect as the application's role, which is not a superuser.
 
-- **Backend.** 410 collected. Without a database, 352 pass and 58 skip (`backend-without-db.log`). With the database, 410 pass and none skips (`backend-with-db.log`). Both logs are the ones in `/tmp/vendocasa-impl/E2/`, after that milestone's repairs; E1's had 409.
+- **Backend.** 413 collected. Without a database, 355 pass and 58 skip (`backend-without-db.log`). With the database, 413 pass and none skips (`backend-with-db.log`). Both logs are the ones in `/tmp/vendocasa-impl/E3/`; E1's had 409 and E2's 410.
 - **Frontend.** Vitest: 46 pass (`vitest.log`). `tsc` and the build pass (`build.log`). `npm audit`: 0 advisories (`npm-audit.log`).
 - **Browser journeys** on the development stack of `docker-compose.yml`: 12 pass (`playwright-dev-stack.log`). One of them observes every request of the run: none goes to another origin. The built files name other origins (license and documentation URLs inside the libraries, a link to GitHub, the SVG namespace), and load nothing from them.
 - **Rules removed one at a time** (`mutations.py`, `mutations.log`): each of 70 rules is disabled in a copy of the backend, and the tests named for it must fail. All 70 are caught. Four more rules, and the six of the 70 that the second round's notes touch, are in `mutations-notes.log`, all caught. They are the rules of the accounts, the mailer, the routes, the middleware and the startup checks; the frontend's are in the journeys.
@@ -101,6 +102,6 @@ Logs are in `/tmp/vendocasa-impl/E1/`. The database is the server deployment's o
 
 ## Accounting
 
-Of the 272 node IDs collected before, 52 end: 17 of the 18 in `test_auth.py`, the 5 of `test_supabase_stack.py`, and 30 of the route matrix (the audience and anonymous-user defects on 15 routes). 220 stay unchanged, and 190 are new. The matrix now has 96 cases: 16 protected routes, sign-out included, times 6 defects.
+Of the 272 node IDs collected before, 52 end: 17 of the 18 in `test_auth.py`, the 5 of `test_supabase_stack.py`, and 30 of the route matrix (the audience and anonymous-user defects on 15 routes). 220 stay unchanged, and 193 are new. The matrix now has 96 cases: 16 protected routes, sign-out included, times 6 defects.
 
 Four guarantees are lost on purpose, all of contracts that no longer exist: the claim cases (audience, issuer, anonymous, role), the signing-key cases, the client-role privileges, and the missing signing configuration. Every other one has its new home above.

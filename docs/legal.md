@@ -4,7 +4,7 @@ Scope: data-use constraints for the OMI quotations and the declared transaction 
 
 ## Operator decision
 
-VendoCasa is an open product: anyone can register and receive the valuation information. The transaction data, including declared prices and cadastral attributes, is public information that registered users receive. The operator decided this on 2026-11-23; it is decision 1 of the workstream's brief, an internal document that is not published.
+VendoCasa is an open product: anyone can register and receive the valuation information. The transaction data, including declared prices and cadastral attributes, is public information that registered users receive. The operator decided this on 2026-11-23; it is decision 1 of the open-product brief, an internal document that is not published.
 
 ## OMI quotation CSVs
 
@@ -26,11 +26,12 @@ These facts were checked on 2026-11-24.
 
 ## Personal data the service keeps
 
-- **Account emails.** They are stored in `app.account` for as long as the account exists. The operator deletes an account with `scripts/accounts.py`.
+- **Account emails.** They are stored in `app.account` for as long as the account exists. The operator deletes an account with `scripts/accounts.py`. The daily dumps keep its address for up to 14 more days.
 - **Sign-in links.** `app.sign_in_link` holds the address a link was asked for, also when nobody opened it, and is emptied of rows older than a day.
 - **Sessions.** `app.session` holds no address; expired sessions are deleted after a week.
 - **Spending records.** `app.spend_month` and `app.spend_reservation` hold account IDs and amounts, and no conversation content. They are kept until deleted, and no deletion schedule is configured. Deleting an account keeps them, under its ID.
 - **Uploaded documents.** They stay in the backend's memory for at most 30 minutes, and a restart deletes them.
 - **Chat messages.** They are not stored by the backend. They are sent to the model provider for each request.
+- **Logs.** The containers' logs, at most 30 MB each, never hold an email address or a token. They do hold property addresses that users typed: the ones that a fallback geocoder resolved or that none could find, and those in the URL of `GET /api/valuate`.
 
 Retention periods are the operator's decision.

@@ -13,35 +13,11 @@ from pathlib import Path
 
 from lxml import etree
 from shapely.geometry import MultiPolygon, Polygon
-from shapely import wkt
 from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
 
 KML_NS = {"kml": "http://www.opengis.net/kml/2.2"}
-
-
-def parse_semester_from_kml(kml_path: str) -> str | None:
-    """Extract semester from KML Document name element.
-
-    Pattern: "AGRIGENTO (AG) Anno/Semestre 2025/1 generato il ..."
-    Returns: "2025_S1" or None.
-    """
-    try:
-        # Only parse the first few KB to find the Document name
-        with open(kml_path, "rb") as f:
-            # Read enough to get the Document name
-            header = f.read(2048)
-
-        match = re.search(rb"Anno/Semestre\s+(\d{4})/(\d)", header)
-        if match:
-            year = match.group(1).decode()
-            sem = match.group(2).decode()
-            return f"{year}_S{sem}"
-    except Exception as e:
-        logger.warning(f"Could not parse semester from {kml_path}: {e}")
-
-    return None
 
 
 def parse_kml_placemarks(kml_path: str) -> list[dict]:

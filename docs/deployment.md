@@ -25,7 +25,7 @@ visitor -- HTTPS --> host Caddy --> web gateway (Caddy) -- /api --> backend (Fas
 - **Hardening.** Every service runs unprivileged, with a read-only root, no capabilities, no privilege escalation, and `json-file` logs capped at 10 MB in three files.
 - **One worker.** The upload store and the request limits live in process memory, so the backend runs one uvicorn worker. The spending ledger, the sessions and the sign-in email limits are in PostgreSQL.
 - **Client addresses.** The host Caddy trusts no proxy, so it replaces any `X-Forwarded-For` a visitor sends. The gateway trusts only the `edge` gateway address and replaces the header with the one address the host Caddy observed (`deploy/gateway.Caddyfile`). Per-address limits therefore see the visitor.
-- **No HTTP path reaches the database.** Only the gateway publishes a port, on loopback, and it serves the frontend and `/api`.
+- **No HTTP path reaches the database.** Only the gateway publishes a port, on loopback, and it serves the frontend and `/api`. It refuses bodies over 7 MB, and isolates the page from a page that opened it (`Cross-Origin-Opener-Policy`).
 
 ## Database
 
@@ -61,7 +61,8 @@ Validate with `deploy/compose.sh vendocasa-live config -q`. Plain `config` print
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `DATABASE_URL` | local | PostgreSQL connection (`postgresql+psycopg://...`) |
+| `DATABASE_URL` | `postgresql+psycopg://vendocasa:vendocasa@localhost:5432/vendocasa` | PostgreSQL connection. The default is the development database of `docker-compose.yml` |
+| `DATA_DIR` | `./data` | The folder of the OMI archives in development; the server's import service reads its own |
 | `ANTHROPIC_API_KEY` | *(required)* | The backend refuses to start without it; it is logged only as present or absent |
 | `ANTHROPIC_MODEL` | `claude-sonnet-5-5` | Model ID; must have prices in `backend/app/services/pricing.py`, or paid calls refuse |
 | `ANTHROPIC_BASE_URL` | `https://api.anthropic.com` | Any other value refuses startup, so the key cannot be redirected |
@@ -74,7 +75,7 @@ Validate with `deploy/compose.sh vendocasa-live config -q`. Plain `config` print
 | `SIGN_IN_EMAILS_PER_ADDRESS_PER_HOUR` | `5` | Per address, besides one a minute (`SIGN_IN_EMAIL_INTERVAL_SECONDS`) |
 | `SIGN_IN_REQUESTS_PER_IP_PER_HOUR` / `SIGN_IN_ATTEMPTS_PER_IP` | `5` / `30` | Link requests an hour and link uses every five minutes, per client address |
 | `SIGN_IN_LINK_MINUTES` | `60` | A link's life; less refuses startup, because the limits count an hour |
-| `SESSION_IDLE_DAYS` / `SESSION_MAX_DAYS` | `30` / `180` | A session's end after its last use, and after sign-in |
+| `SESSION_IDLE_DAYS` / `SESSION_MAX_DAYS` | `30` / `180` | A session's end after its last use, to within a day, because use is recorded at most once a day; and after sign-in |
 | `ACCOUNT_MONTHLY_CAP_USD` | `1.0` | Spending cap per account per calendar month (UTC) |
 | `GLOBAL_MONTHLY_CAP_USD` | `100.0` | Spending cap for all accounts together per calendar month |
 | `CORS_ORIGINS` | `http://localhost:5173` | The site's origin; the frontend calls `/api` on its own origin |
@@ -90,11 +91,17 @@ Validate with `deploy/compose.sh vendocasa-live config -q`. Plain `config` print
 | `AGENT_MAX_MESSAGE_CHARS` | `4000` | Characters per message |
 | `AGENT_MAX_ATTACHMENT_BYTES` | `15728640` | Attachment bytes per chat request |
 
+On the server the backend receives only `DATABASE_URL`, `ANTHROPIC_API_KEY`, `OWNER_EMAIL` and the `SMTP_*` values (`backend.env`), and `PUBLIC_URL` and `CORS_ORIGINS` (`deploy/compose.yaml`). Every other variable has its default there; to change one, add it under `environment` of the `backend` service, because `make_secrets.py` rewrites `backend.env`.
+
 A restart resets the request counters and deletes uploads. Spending, sessions and the email limits survive it. A sweep runs at startup and every five minutes, and settles at its full amount any reservation open for more than 15 minutes. Another runs hourly, and deletes sign-in links older than a day and sessions expired for more than a week.
 
 ### Sign-in emails: what the limits leave open
 
-Several client addresses together can use up the hour's total and stop sign-in until the hour passes. One mailbox can receive up to that total, through `+tag` or dot variants of its address. The disposable-domain list, refreshed with `python -m scripts.refresh_disposable_domains`, does not catch those variants, catch-all domains or domains newer than it.
+Several client addresses together can use up the hour's total and stop sign-in until the hour passes. One mailbox can receive up to that total, through `+tag` or dot variants of its address. The disposable-domain list does not catch those variants, catch-all domains or domains newer than it. It is refreshed on the server with:
+
+```bash
+deploy/compose.sh vendocasa-live run --rm --no-deps -T backend python -m scripts.refresh_disposable_domains --table-only
+```
 
 ### Accounts
 
@@ -106,7 +113,19 @@ deploy/compose.sh vendocasa-live run --rm --no-deps -T backend python -m scripts
 
 ### Paid-call switch and owner routes
 
-Paid calls start switched off; this is migration 0004. The owner turns them on with `PUT /api/admin/paid-calls` and reads the month's spending with `GET /api/admin/spending`; see [the API](api.md).
+Paid calls start switched off; this is migration 0004. The owner turns them on with `PUT /api/admin/paid-calls` and reads the month's spending with `GET /api/admin/spending`; see [the API](api.md). The site has no page for either, so they are called from the server, with a session that the operator command opens and that never appears in a command's arguments:
+
+```bash
+owner() {
+  printf 'header = "Authorization: Bearer %s"\n' "$(deploy/compose.sh vendocasa-live run --rm --no-deps -T backend \
+    python -m scripts.accounts session --email <the owner's address> | tail -1)" | curl -sS --config - "$@"
+}
+owner https://<hostname>/api/admin/spending
+owner -X PUT -H 'Content-Type: application/json' -d '{"enabled": true}' https://<hostname>/api/admin/paid-calls
+deploy/compose.sh vendocasa-live run --rm --no-deps -T backend python -m scripts.accounts sign-out --email <the owner's address>
+```
+
+The last line ends every session of the owner, the browser's too.
 
 ### Spending made outside the application
 
@@ -126,18 +145,20 @@ Production runs from a worktree of `main` of its own, never from a development c
 2. **Start.** `deploy/compose.sh vendocasa-live up -d --wait db`, then the migrations and the import, then `up -d --wait`.
 3. **Read back.** `deploy/readback.sh vendocasa-live` prints each container's image and its ID, the hardening, the database roles, the effective non-secret settings and the published ports.
 4. **Host proxy.** The rendered site, `~/.config/vendocasa/vendocasa-live/host-site.caddy`, is installed as `/etc/caddy/vendocasa.caddy` and imported by `/etc/caddy/Caddyfile`. Keep a backup, run `caddy validate`, then reload once. Other sites on the host share that Caddy, and a reload closes their open WebSocket connections.
-5. **Check.** `deploy/check_deployment.py --project vendocasa-live --base-url https://<hostname> --account-domain <domain>` checks access, sessions and client identity, on a backend that has just started, because it uses up the limits of its own loopback addresses. `deploy/search_absent.py vendocasa-live` searches the container logs, the dumps and the stored rows for tokens, addresses and tax codes, and `deploy/scan_evidence.py vendocasa-live <path>` searches kept files for the secrets. The workflow `exposure-probe.yml` probes the server from outside.
+5. **Check.** `deploy/check_deployment.py --project vendocasa-live --base-url https://<hostname> --account-domain <domain>` checks access, sessions and client identity, on a backend that has just started, because it uses up the limits of its own loopback addresses. `deploy/search_absent.py vendocasa-live` searches the container logs for tokens, email addresses and tax codes, the latest dumps for tokens and tax codes, and the stored rows for tax codes, and `deploy/scan_evidence.py vendocasa-live <path>` searches kept files for the secrets. The workflow `exposure-probe.yml` probes the server from outside.
 
 **Rollback.** Turn paid calls off, or stop the project (`deploy/compose.sh vendocasa-live stop`), which leaves a closed service. Restore the Caddyfile backup and reload. The database volume and the dumps stay.
 
 ### Backups
 
 `deploy/backup.sh` dumps from inside the database container to `~/backups/vendocasa/`, mode 0600:
-- `daily`, from the operator's crontab: schemas `app` and `omi` without the OMI rows; kept 14 days;
+- `daily`, from the operator's crontab (`17 3 * * *`): schemas `app` and `omi` without the OMI rows; kept 14 days;
 - `on-change`, after each import: the OMI rows; the previous dump goes once this one succeeds;
-- `restore-test` rebuilds a scratch database from the latest of each and compares every table's row count.
+- `restore-test` rebuilds a scratch database from the latest of each and compares the row count of every table that the dumps carry.
 
 No dump carries sign-in links or sessions, so a restore never revives a session; users sign in again. Dumps hold account addresses, so a copy elsewhere must be encrypted. A dump refuses below 3 GiB of free disk, and one that fails keeps every earlier dump.
+
+To restore, start `db` on an empty volume, then run inside its container what `restore-test` runs: `pg_restore -U postgres -d vendocasa --exit-on-error` with the latest `daily` dump, the same with `--data-only` and the latest `on-change` dump. Then start the rest.
 
 ## Rehearsal
 
@@ -153,7 +174,7 @@ python3 deploy/check_deployment.py --project vendocasa-rehearsal --base-url http
     --account-domain vendocasa.test --mailpit http://127.0.0.1:8096
 ```
 
-For the browser journeys, recreate the backend with `VENDOCASA_HARNESS=1 deploy/compose.sh vendocasa-rehearsal up -d --no-deps --force-recreate --wait backend`, then run `E2E_APP_URL=http://127.0.0.1:8098 E2E_MAILPIT_URL=http://127.0.0.1:8096 npx playwright test` in `frontend/`. `deploy/compose.sh vendocasa-rehearsal down -v` removes it all.
+For the browser journeys, recreate the backend with `VENDOCASA_HARNESS=1 deploy/compose.sh vendocasa-rehearsal up -d --no-deps --force-recreate --wait backend`, then run `E2E_APP_URL=http://127.0.0.1:8098 E2E_MAILPIT_URL=http://127.0.0.1:8096 npx playwright test` in `frontend/`. `deploy/compose.sh vendocasa-rehearsal down -v` removes its containers, networks and volumes; its secrets, its dumps and the images stay.
 
 ## Local development
 
@@ -177,7 +198,7 @@ Lock changes: edit `pyproject.toml`, then regenerate both locks with `uv pip com
 
 - **Backend.** `cd backend && .venv/bin/python -m pytest -q`. `tests/integration/` (accounts, ledger, imports, valuations) runs when `TEST_DATABASE_URL` points at a disposable PostGIS database. It drops and recreates `app` and `omi` there, so never point it at a database in use.
 - **Frontend.** `cd frontend && npx vitest run && npm run build`.
-- **Browser journeys.** Install the browser once with `cd frontend && npx playwright install --only-shell chromium`. With the development database migrated and the mail catcher running, `npx playwright test` builds the frontend, serves it on `127.0.0.1:4173`, and starts `backend/tests/e2e/serve.py` on `127.0.0.1:8000`: the real backend with a synthetic semester. Only the model provider and the public geocoders are replaced, by deterministic stand-ins.
+- **Browser journeys.** Install the browser once with `cd frontend && npx playwright install --only-shell chromium`. With the development database migrated and the mail catcher running, `npx playwright test` builds the frontend, serves it on `127.0.0.1:4173`, and starts `backend/tests/e2e/serve.py` on `127.0.0.1:8000`: the real backend with a synthetic semester. The model provider and the public geocoders are replaced by deterministic stand-ins; the request quotas are higher, and an upload expires after four seconds.
 
 The GitHub Actions workflow (`.github/workflows/ci.yml`) runs the backend tests with a PostGIS service (`postgis/postgis:17-3.5`, which has no arm64 build), Vitest and the build.
 

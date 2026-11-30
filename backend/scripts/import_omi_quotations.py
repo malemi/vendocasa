@@ -9,7 +9,6 @@ The CSV has a descriptive title on line 1 and column headers on line 2.
 import io
 import logging
 import re
-from pathlib import Path
 
 import pandas as pd
 

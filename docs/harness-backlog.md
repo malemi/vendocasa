@@ -8,5 +8,5 @@ Scope: Documentation-harness work for this repository: enforcement gaps to fix, 
 
 | doc | lines at review | verdict | date |
 |---|---|---|---|
-| docs/execution-plans/2026-11-25-open-product-with-caps.md | 449 | keep whole — an approved plan, read in full at each review gate; splitting it would need a fresh review, and its Progress section ends with M7 | 2026-11-25 |
+| docs/execution-plans/2026-11-25-open-product-with-caps.md | 449 | keep whole — an approved plan, superseded on 2026-11-30; the plan that replaces it takes over its remaining milestones by name | 2026-11-25 |
 | docs/execution-plans/2026-11-27-self-host-on-vps.md | 503 | keep whole — superseded on 2026-11-30; the plan that replaces it cites its approved text by section | 2026-11-30 |

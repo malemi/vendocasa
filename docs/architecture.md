@@ -14,7 +14,7 @@ visitor -- HTTPS --> host Caddy --> +-------------------+      +----------------
 ```
 
 Everything runs on one server, as one Docker Compose project ([deployment](deployment.md)):
-1. **Web gateway** (Caddy): the built React frontend, a dark-themed landing page with a chat overlay opened after signing in, and the route to `/api`. It is the only service that publishes a port, on loopback, behind the host's Caddy.
+1. **Web gateway** (Caddy): the built React frontend, a dark-themed landing page with an overlay that shows the sign-in panel and, once signed in, the chat, and the route to `/api`. It is the only service that publishes a port, on loopback, behind the host's Caddy.
 2. **FastAPI backend**: it signs users in with emailed links, looks their session up on every API request, and runs the REST API, geocoding, spatial queries, the AI agent and the spending ledger.
 3. **PostgreSQL + PostGIS**: OMI zones, quotations and transactions in schema `omi`, and application state in schema `app`. Only the backend, the migrations and the import reach it.
 
@@ -28,10 +28,10 @@ Outside the server: the Anthropic API, the mail account's SMTP server and the pu
 | **PostGIS** (not plain Postgres) | OMI zones are polygons; need `ST_Intersects` and `ST_DWithin` for spatial point-in-polygon queries. Plain Postgres cannot do this |
 | **Sign-in in the backend** (not an identity server) | One flow, an emailed link, over the database, limits and messages the backend already has; no signing key, no administrative API, no extra service |
 | **Opaque session tokens** (not signed ones) | Signing out, expiry and deletion take effect at once; the database keeps only hashes |
-| **Tailwind CSS v4** | Utility-first CSS with `@tailwindcss/vite` plugin, `@theme` directive for dark palette, zero custom CSS files |
+| **Tailwind CSS v4** | Utility-first CSS with `@tailwindcss/vite` plugin, `@theme` directive for dark palette; one CSS file (`index.css`) |
 | **IBM Plex from `@fontsource`** | The fonts are served with the site; no page loads anything from another origin |
 | **React-Leaflet** (not Mapbox) | Free, no API key required, OpenStreetMap tiles. Currently unused in the UI but available for future map features |
-| **SQLAlchemy + GeoAlchemy2** | Industry-standard async ORM with PostGIS geometry type support |
+| **SQLAlchemy** (async) | Engine, pool and sessions; the queries are SQL text with PostGIS functions |
 | **Anthropic Claude Sonnet 5.5** | Tool calling for the conversational valuation flow, SSE streaming, prompt caching |
 | **`smtplib`** | The standard library sends one kind of email; no extra dependency |
 | **Photon** (primary geocoder), **Nominatim** | Free, no API key |
@@ -182,12 +182,13 @@ The agent loop runs up to `AGENT_MAX_TOOL_ROUNDS` (default 3) model rounds per r
 ### System Prompt
 
 The agent operates as an Italian-speaking real estate consultant:
-1. Asks for address and surface area
-2. Calls `valuate_property` for initial OMI lookup
-3. Gathers property details conversationally (2-3 questions at a time, not all at once)
-4. Calls `enhanced_valuate_property` with collected details
+1. Asks for the address
+2. Calls `valuate_property` without a surface, to check the location and find the zone, and presents no price yet
+3. Gathers the surface and the property's details conversationally, in two or three messages
+4. Calls `enhanced_valuate_property` with the collected details, and explains the estimate
 5. Explains the importance of realistic pricing (avoid both underpricing and overpricing)
 6. Highlights the value of a good agent and provides practical advice (get 3 valuations, set realistic goals, verify track record)
+7. Lists the documents that a sale needs, and reviews the ones the owner uploads, agency contracts included
 
 ## Request Flow: Address Valuation
 
@@ -208,7 +209,7 @@ GET /api/valuate?address=...&surface_m2=...
          |
          v
 [3] Fetch quotations for zone + latest complete semester
-    - JOIN omi.quotations ON link_zona + semester
+    - SELECT from omi.quotations WHERE link_zona and semester match
     - Filter by property_type_code
     - Sort by is_prevalent DESC
          |
@@ -306,8 +307,8 @@ vendocasa/
 |   |   |   +-- ui/                # Design system primitives
 |   |   |   |   +-- Button.tsx     # Primary/secondary/ghost/danger variants
 |   |   |   |   +-- Logo.tsx       # VendoCasa wordmark SVG
-|   |   |   |   +-- Badge.tsx
-|   |   |   |   +-- Card.tsx
+|   |   |   |   +-- Badge.tsx      # unused
+|   |   |   |   +-- Card.tsx       # unused
 |   |   |   +-- Landing/           # Dark landing page sections
 |   |   |   |   +-- LandingPage.tsx
 |   |   |   |   +-- HeroSection.tsx
@@ -342,4 +343,5 @@ vendocasa/
 +-- deploy/                        # The server deployment: Compose, gateway, database image, checks, backups
 +-- docker-compose.yml             # Local development: database and mail catcher
 +-- .github/workflows/ci.yml       # Backend tests with PostGIS, frontend tests and build
++-- .github/workflows/exposure-probe.yml # Probe of the deployment from outside, run by hand
 ```

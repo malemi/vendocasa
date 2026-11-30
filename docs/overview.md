@@ -77,7 +77,7 @@ Everything runs on one server; see [Deployment](deployment.md).
 ### Prerequisites
 
 - Python 3.12+
-- Node.js 20+
+- Node.js 22.12+
 - PostgreSQL with PostGIS (or `docker compose up -d`)
 - OMI zip files from Agenzia delle Entrate (SPID required for download)
 
@@ -103,7 +103,7 @@ npm run dev
 
 # 4. Import OMI data
 cd backend
-python -m scripts.import_omi /path/to/omi/zips
+.venv/bin/python -m scripts.import_omi /path/to/omi/zips
 ```
 
 The app runs at http://localhost:5173 with API proxy to http://localhost:8000.
@@ -126,11 +126,11 @@ This table covers basic setup. See [Deployment](deployment.md) for chat limits a
 
 The source-data counts below are reference estimates, not verified inventory for the current database or local files.
 
-The base quotation data comes from the **Osservatorio del Mercato Immobiliare (OMI)**, part of the Agenzia delle Entrate. OMI publishes semiannual expert-assessed EUR/m2 price ranges for ~8,000 micro-zones covering all of Italy.
+The base quotation data comes from the **Osservatorio del Mercato Immobiliare (OMI)**, part of the Agenzia delle Entrate. OMI publishes semiannual expert-assessed EUR/m2 price ranges for ~27,000 zones covering all of Italy.
 
 Each semester provides:
 - **~158,000 quotation rows** (price ranges by zone, property type, conservation state)
-- **~8,000 KML polygons** (zone boundaries for PostGIS spatial queries)
+- **~27,000 KML polygons** in ~7,900 files, one per municipality (zone boundaries for PostGIS spatial queries)
 - **~27,000 zone descriptions** (municipality, fascia, zone code)
 
 See **[Data Sources](data-sources.md)** for full CSV/KML column schemas and **[Data Pipeline](data-pipeline.md)** for the import process.

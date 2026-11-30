@@ -15,10 +15,10 @@ Authorization: Bearer <session token>
 
 A user signs in with a link emailed to their address (`POST /api/auth/link`, then `POST /api/auth/verify`). There are no passwords, and a new address registers with the same link. The session is looked up in PostgreSQL before the request body is read (`backend/app/auth.py`):
 - an unknown, expired or signed-out session is refused, and so is every request while the session store is unreachable;
-- a session is renewed while it is used. It ends after `SESSION_IDLE_DAYS` (30) without use, and `SESSION_MAX_DAYS` (180) after sign-in;
+- a session is renewed while it is used, at most once a day. It ends after `SESSION_IDLE_DAYS` (30) without use, to within a day, and `SESSION_MAX_DAYS` (180) after sign-in;
 - an account whose email domain is on the disposable-domain list is refused on every call.
 
-Link and session tokens are 256-bit random values. Only their SHA-256 hashes are stored. Cookies, CORS and forwarding headers grant nothing.
+Link and session tokens are 256-bit random values. Only their SHA-256 hashes are stored. The page keeps its session in `localStorage`, under `vendocasa.session`. Cookies, CORS and forwarding headers grant nothing.
 
 The **owner** is the account whose address equals `OWNER_EMAIL`. Only the owner may write transaction records and use the `/api/admin/` routes.
 
@@ -43,6 +43,8 @@ The other errors send `detail` as a plain string:
 - **In English.** These answer in English:
   - an invalid `bbox` (`400`);
   - an owner's transaction update with no fields (`400`);
+  - a JSON body that cannot be parsed, such as one that is not UTF-8 (`400`);
+  - a method that the route does not have (`405`);
   - every `404`: an address, zone, semester or transaction that is not found.
 
 The frontend shows a plain-string detail as it is.
@@ -73,7 +75,7 @@ The frontend shows a plain-string detail as it is.
 | `history_limit` | 400 | The conversation is over `AGENT_MAX_HISTORY_MESSAGES` messages |
 | `model_refusal` | — | Sent as an SSE `error` event when the model declines |
 
-Request bodies are limited before parsing (`backend/app/middleware.py`): 1 MiB for `/api/chat`, 6 MiB for `/api/documents/upload`, 4 KiB for the two sign-in routes, 64 KiB elsewhere. Validation errors keep FastAPI's `422` format without `input`: the value that the client sent is neither returned nor logged.
+Request bodies are limited before parsing (`backend/app/middleware.py`): 1 MiB for `/api/chat`, 6 MiB for `/api/documents/upload`, 4 KiB for the two sign-in routes, 64 KiB elsewhere. Validation errors keep FastAPI's `422` format with `type`, `loc` and `msg` only: the value that the client sent is neither returned nor logged.
 
 ## Spending caps
 
@@ -91,7 +93,7 @@ Every paid provider call is charged to the requesting account, in a PostgreSQL l
 
 Public. Body `{"email": "..."}`. Emails a sign-in link and answers `202` with `{"status": "sent"}`, the same for a new and a known address. The address is used in one canonical form: ASCII, trimmed, lower-case. The link opens `PUBLIC_URL` with a single-use token in the fragment, lives `SIGN_IN_LINK_MINUTES` (60) and works in any browser.
 
-Limits, each refused with `sign_in_limited`: per client address, `SIGN_IN_REQUESTS_PER_IP_PER_HOUR` (5, in memory); per address, one a minute and `SIGN_IN_EMAILS_PER_ADDRESS_PER_HOUR` (5); in total, `SIGN_IN_EMAILS_PER_HOUR` (20). The last two are counted in the database and survive a restart. An email that certainly did not leave counts for nothing.
+Limits, each refused with `sign_in_limited`: per client address, `SIGN_IN_REQUESTS_PER_IP_PER_HOUR` (5, in memory); per address, one a minute and `SIGN_IN_EMAILS_PER_ADDRESS_PER_HOUR` (5); in total, `SIGN_IN_EMAILS_PER_HOUR` (20). The last two are counted in the database and survive a restart. An email that certainly did not leave counts toward neither of those two.
 
 ### POST /api/auth/verify
 
@@ -179,14 +181,15 @@ Geocodes an address, finds its OMI zone and returns price data. The route applie
 
 - **Location.** `location.approximate` is true when the geocoder did not report a building-level match, or when the nearest zone within 200 m replaced an exact zone match.
 - **No data.** When the zone has no usable quotation range (missing, non-positive, reversed or NaN), `estimate` is null and `no_data` explains it: `{"reason": "no_usable_quotation", "message": "..."}`.
-- **Comparables.** They are transaction records with the zone's exact `link_zona`.
+- **Range.** The estimate uses the prevalent quotation's range, or the first usable one.
+- **Comparables.** They are transaction records with the zone's exact `link_zona`, the 20 most recent.
 - **Errors.** `404` when the address, the zone or the semester is not found.
 
 ### POST /api/valuate/enhanced
 
-Applies correction coefficients to the OMI range of the selected conservation state, and compares the result with comparables. The request body is unchanged:
+Applies correction coefficients to the OMI range of the selected conservation state, and compares the result with comparables. The request body:
 - `address`, `surface_m2` (finite, above 0 and at most 100,000, or `422`), `property_type` and `semester`;
-- `details` with `conservation_state`, `renovation`, `floor`, `exposure`, `noise`, `elevator`, `common_areas`, `building_facade` and `energy_class`.
+- `details` with `conservation_state`, `renovation`, `floor`, `exposure`, `noise`, `elevator`, `common_areas`, `building_facade` and `energy_class`. A detail that is left out has a default (`NORMALE`, `none`, `second`, `east_west`, `normal`, `yes`, `good`, `good_condition`, `E`), and `east_west` counts as +2%; the chat leaves unknown details out of the calculation instead. Without a usable range for the chosen state, the prevalent state's is used, then the first usable one; `base_conservation_state` says which.
 
 The response has the following parts:
 - `location`, `zone` and `semester`;

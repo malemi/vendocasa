@@ -305,7 +305,7 @@ def check_email_limits(target: Target, operator: Operator, mailpit: Mailpit, dom
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Check a VendoCasa deployment.")
-    parser.add_argument("--project", required=True, choices=["vendocasa", "vendocasa-rehearsal"])
+    parser.add_argument("--project", required=True, choices=["vendocasa-live", "vendocasa-rehearsal"])
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--account-domain", required=True,
                         help="the domain of the test accounts; in production, one the operator controls")

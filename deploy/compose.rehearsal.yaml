@@ -1,7 +1,7 @@
 # The loopback rehearsal (project vendocasa-rehearsal): the production
 # definition plus a mail catcher and a stand-in for the host Caddy. Its volumes,
 # networks and secrets are its own; `deploy/compose.sh vendocasa-rehearsal down -v`
-# removes them.
+# removes the volumes and the networks.
 
 x-logging: &logging
   driver: json-file

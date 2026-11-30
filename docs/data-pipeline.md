@@ -17,9 +17,7 @@ A folder may hold several semesters. Archives with identical content are importe
 
 Convention from the Agenzia: `QIP[progressive]_[CodiceFiscale].zip`. The name carries the tax code of the person who downloaded the archive, and the importer writes the file's name into the completion record and the log. So the archive is renamed on arrival to `omi_<year>_<semester>.zip`, such as `omi_2026_1.zip`, and `deploy/import.sh` refuses any other name.
 
-The importer never reads the semester from the file's name, but from the files inside:
-- CSV filenames: `QI_[YYYY][S]_VALORI.csv` where YYYY=year, S=1 or 2
-- KML `<Document><name>`: contains `Anno/Semestre YYYY/S`
+The importer never reads the semester from the archive's name, but from its CSV names: `QI_[YYYY][S]_VALORI.csv` where YYYY=year, S=1 or 2.
 
 ## Import Flow
 
@@ -33,9 +31,9 @@ deploy/backup.sh vendocasa-live on-change   # dumps the OMI data
 In development, from the `backend/` directory:
 
 ```bash
-python -m scripts.import_omi           # reads DATA_DIR and DATABASE_URL from .env
-python -m scripts.import_omi --reset   # empty OMI zones, quotations and completion records first
-python -m scripts.validate_semesters   # read-only report on the loaded semesters
+.venv/bin/python -m scripts.import_omi           # reads DATA_DIR and DATABASE_URL from .env
+.venv/bin/python -m scripts.import_omi --reset   # empty OMI zones, quotations and completion records first
+.venv/bin/python -m scripts.validate_semesters   # read-only report on the loaded semesters
 ```
 
 The script first brings the schema up to date with the Alembic migrations. `--reset` empties `omi.zones`, `omi.quotations` and `omi.semester_import` in one transaction. It never drops the schema, `omi.transactions` or anything in the `app` schema.
@@ -45,19 +43,17 @@ discover_and_import_all(DATA_DIR, DATABASE_URL)
     |
     +-- 1. Scan data dir for *.zip files
     |
-    +-- 2. For each zip:
-    |       Extract to temp directory
-    |       Identify files by pattern:
+    +-- 2. For each zip, read its file list and take the semester from a CSV name
+    |       Pattern: QI_[YYYY][S]_VALORI.csv
+    |       Result: "YYYY_S1" or "YYYY_S2"; an archive without one is a failure
+    |
+    +-- 3. Skip semesters recorded complete in omi.semester_import
+    |       A semester found in several archives with different contents is not imported
+    |
+    +-- 4. Extract to a temporary directory and identify the files by pattern:
     |         *VALORI*.csv  -> quotation data
     |         *ZONE*.csv    -> zone descriptions
     |         *.kml         -> zone polygons
-    |
-    +-- 3. Parse semester from CSV filename
-    |       Pattern: QI_[YYYY][S]_VALORI.csv
-    |       Result: "YYYY_S1" or "YYYY_S2"
-    |
-    +-- 4. Skip semesters recorded complete in omi.semester_import
-    |       A semester found in several archives with different contents is not imported
     |
     +-- 5. Parse, before touching the database:
     |       ZONE CSV -> lookup dict for KML -> LinkZona resolution
@@ -94,13 +90,6 @@ semester = f"{match.group(1)}_S{match.group(2)}"
 ```
 
 Note: The `RequestID` part can look like a year+semester (e.g. `20242`), but it IS the year+semester encoding. `20242` = year 2024, semester 2.
-
-From KML Document name:
-```python
-# Pattern: "AGRIGENTO (AG) Anno/Semestre 2025/1 generato il ..."
-match = re.search(r'Anno/Semestre\s+(\d{4})/(\d)', doc_name)
-semester = f"{match.group(1)}_S{match.group(2)}"
-```
 
 ## CSV Cleaning Steps
 
@@ -194,6 +183,9 @@ Some KMLs (notably Bolzano/South Tyrol municipalities with German characters) co
 1. Reads the file as raw bytes
 2. Attempts `etree.fromstring(raw_bytes)` (lxml auto-detects encoding)
 3. On `XMLSyntaxError`, decodes as UTF-8 with `errors="replace"` and re-parses
+4. A file that still cannot be parsed is logged and skipped
+
+A placemark whose municipality and zone have no row in the ZONE CSV is skipped too, and counted (`placemarks_skipped`). Neither stops the semester from being recorded complete, so after each import an independent count of the archive is compared with what the database holds.
 
 ## Zone Insert with Savepoints
 

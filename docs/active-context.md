@@ -39,11 +39,12 @@ Scope: Current repository state, unresolved verification limits, and immediate n
 - **Not yet run:**
   - the import of a real archive: the rehearsal imported a synthetic semester;
   - the delivery of a sign-in email by a real mail provider;
+  - the exposure workflow, which needs the public hostname;
   - the real-model cost measurement, which is part of the production caps test.
-- **Python dependency audit.** The permission system refused `pip-audit` in the sessions of this work. A reviewer then queried the OSV database directly for 54 pinned packages, of which the 50 in `backend/requirements.lock` are a subset: no advisories. That query went around the refusal, so the operator decides whether it stands as the audit.
+- **Python dependency audit.** `pip-audit` is refused by the permission system and has not run. A direct query of the OSV database for 54 pinned packages, of which the 50 in `backend/requirements.lock` are a subset, returned no advisories. It went around the refusal, so the operator decides whether it stands as the audit.
 - **Sign-in, left open.**
   - A link opened in a tab that is signed in to another account replaces that account without asking.
-  - A refused link's reason shows only after the cookie banner is answered.
+  - A refused link's reason shows only after the cookie banner is accepted.
   - What the limits leave open is in [deployment](deployment.md).
 - **Privacy text.** The privacy page, the terms and the cookie banner still describe a tracking cookie that no longer exists. Their revision is the operator's.
 - **Agent prompt language.** The system prompt in `backend/app/services/agent.py` is in Italian, against the rule that prompts are written in English. Translating it changes the model's instructions, so it waits for the real-model measurement.
