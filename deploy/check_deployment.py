@@ -33,6 +33,9 @@ Checks, all under the production request limits:
 Checks 2, 6 and 7 use loopback sources of their own, so that none uses up
 another's limit.
 
+The checks use up the limits of their loopback addresses, some for an hour: run
+them on a backend that has just started, or restart it first.
+
 Accounts are made and deleted through backend/scripts/accounts.py in a one-off
 backend container; session tokens are never printed. Exit status 1 when any
 check fails. Python standard library only.

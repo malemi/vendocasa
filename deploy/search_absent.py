@@ -32,7 +32,9 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TOKEN = re.compile(rb"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
+# Compose names its one-off containers vendocasa-..., and some names have 43 characters.
+TOKEN = re.compile(rb"(?<![A-Za-z0-9_-])(?!vendocasa-)[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
+PLANTED_LINE = re.compile(rb"(?m)^planted-[0-9a-f]{8} .*$")
 ADDRESS = re.compile(rb"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 TAX_CODE = re.compile(rb"(?<![A-Z0-9])[A-Z]{6}[0-9]{2}[A-Z][0-9]{2}[A-Z][0-9]{3}[A-Z](?![A-Z0-9])")
 TAX_CODE_SQL = "(?<![A-Z0-9])[A-Z]{6}[0-9]{2}[A-Z][0-9]{2}[A-Z][0-9]{3}[A-Z](?![A-Z0-9])"
@@ -111,15 +113,17 @@ def main(argv: list[str]) -> int:
     mark = f"planted-{secrets.token_hex(4)}"
     containers = {service: cid for service, cid in project.containers().items() if service != "mailpit"}
 
-    # Logs: first what they hold, then a planted line.
-    before = {service: found(project.logs(cid), TOKEN, ADDRESS) for service, cid in containers.items()}
+    # Logs: a planted line, which a later run leaves out, and then what the rest holds.
     subprocess.run(["docker", "exec", containers["backend"], "sh", "-c",
                     f"echo '{mark} {token} planted@example.test' > /proc/1/fd/1"], check=True)
-    after = found(project.logs(containers["backend"]), TOKEN, ADDRESS)
-    report(after == before["backend"] + 2, "the log search finds its planted token and address",
-           f"{after - before['backend']} of 2")
-    report(not any(before.values()), "no token and no address in the container logs",
-           ", ".join(f"{service} {count}" for service, count in sorted(before.items())))
+    planted_lines = [line for line in project.logs(containers["backend"]).splitlines()
+                     if line.startswith(mark.encode())]
+    report(len(planted_lines) == 1 and found(planted_lines[0], TOKEN, ADDRESS) == 2,
+           "the log search finds its planted token and address", f"{len(planted_lines)} line")
+    held = {service: found(PLANTED_LINE.sub(b"", project.logs(cid)), TOKEN, ADDRESS)
+            for service, cid in containers.items()}
+    report(not any(held.values()), "no token and no address in the container logs",
+           ", ".join(f"{service} {count}" for service, count in sorted(held.items())))
 
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
