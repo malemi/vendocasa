@@ -14,6 +14,7 @@ import {
   OWNER_EMAIL,
   SESSION_KEY,
   api,
+  requestLink,
   signIn,
   signInLinkFor,
   type TestSession,
@@ -212,8 +213,9 @@ test("signing out ends the session here and on the server", async () => {
 
 test("a used or altered link explains itself and offers a new one", async () => {
   const altered = usedLink.slice(0, -1) + (usedLink.endsWith("A") ? "B" : "A");
-  for (const link of [usedLink, altered]) {
-    await page.goto("about:blank");
+  // First in this same tab, which signed in with that very link, then in fresh pages.
+  for (const [link, fresh] of [[usedLink, false], [usedLink, true], [altered, true]] as const) {
+    if (fresh) await page.goto("about:blank");
     await page.goto(link);
     await expect(page.getByText("Questo link non è più valido. Chiedine uno nuovo.")).toBeVisible();
     await expect(page.getByRole("heading", { name: "Accedi a VendoCasa" })).toBeVisible();
@@ -223,6 +225,37 @@ test("a used or altered link explains itself and offers a new one", async () => 
   }
 });
 
+test("a link that could not be exchanged works when it is opened again, and is used once", async () => {
+  const address = `secondo-${Date.now()}@vendocasa.test`;
+  await requestLink(address);
+  const link = await signInLinkFor(address);
+  const exchanges: number[] = [];
+  page.on("response", (response) => {
+    if (response.url() === `${API_URL}/api/auth/verify`) exchanges.push(response.status());
+  });
+
+  await page.route("**/api/auth/verify", (route) => route.abort());
+  await page.goto("about:blank");
+  await page.goto(link);
+  await expect(page.getByText("Impossibile raggiungere VendoCasa.")).toBeVisible();
+  await page.unroute("**/api/auth/verify");
+
+  await page.goto(link);
+  await expect(page.getByText("Ciao! Sono il tuo consulente")).toBeVisible();
+  // Another account: the earlier conversation is not shown to it.
+  await expect(page.getByText("Risposta di prova.")).toHaveCount(0);
+
+  // Leaving the home page and coming back does not exchange the link again.
+  await page.keyboard.press("Escape");
+  await page.getByRole("link", { name: "Privacy" }).first().click();
+  await expect(page.getByRole("heading", { name: "Informativa Privacy" })).toBeVisible();
+  await page.getByRole("link", { name: "Torna a VendoCasa" }).first().click();
+  await expect(page.getByRole("button", { name: "Valuta ora" }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Valuta ora" }).first().click();
+  await expect(page.getByRole("button", { name: "Esci" })).toBeVisible();
+  expect(exchanges).toEqual([200]);
+});
+
 test("the legal pages name this server, and no page loads anything from another origin", async () => {
   await page.goto("/privacy");
   await expect(page.getByText("Scaleway:")).toBeVisible();
@@ -230,6 +263,9 @@ test("the legal pages name this server, and no page loads anything from another 
   await expect(page.getByRole("link", { name: "Informativa Privacy" }).first()).toBeVisible();
   await page.goto("/");
   await page.evaluate(() => document.fonts.ready);
-  expect(await page.evaluate(() => document.fonts.check('16px "IBM Plex Sans"'))).toBe(true);
+  const loaded = await page.evaluate(() =>
+    [...document.fonts].filter((font) => font.status === "loaded").map((font) => font.family.replaceAll('"', "")),
+  );
+  expect(loaded).toContain("IBM Plex Sans");
   expect([...requestedOrigins].sort()).toEqual([...new Set([new URL(APP_URL).origin, new URL(API_URL).origin])].sort());
 });

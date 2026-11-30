@@ -163,6 +163,16 @@ class RateLimiter:
             return RateLimitDecision(False, retry_after, "per-minute route limit exceeded")
         return RateLimitDecision(True)
 
+    def check_sign_out(self, account_id: str) -> RateLimitDecision:
+        """Per-minute ceiling on sign-outs, apart from every other route: no amount
+        of other calls may keep a session from being ended."""
+        allowed, retry_after = self._store.hit(
+            f"acct:{account_id}:sign-out:minute", _MINUTE, settings.route_requests_per_minute
+        )
+        if not allowed:
+            return RateLimitDecision(False, retry_after, "per-minute sign-out limit exceeded")
+        return RateLimitDecision(True)
+
     def check_sign_in_request(self, ip: str) -> RateLimitDecision:
         """Per-hour ceiling on sign-in link requests from one client address."""
         allowed, retry_after = self._store.hit(

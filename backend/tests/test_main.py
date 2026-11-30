@@ -6,7 +6,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
+
+import pytest
 
 BACKEND_DIR = str(Path(__file__).resolve().parents[1])
 
@@ -46,6 +49,55 @@ def test_startup_fails_fast_without_anthropic_api_key():
 
     assert result.returncode != 0
     assert "ANTHROPIC_API_KEY is not set" in result.stderr
+
+
+@pytest.mark.parametrize(("variables", "message"), [
+    ({"PUBLIC_URL": "https://vendocasa.example", "SMTP_SECURITY": "none"}, "SMTP_SECURITY=none"),
+    ({"OWNER_EMAIL": "not an address"}, "OWNER_EMAIL"),
+    ({"SIGN_IN_LINK_MINUTES": "30"}, "SIGN_IN_LINK_MINUTES"),
+])
+def test_startup_refuses_an_unsafe_sign_in_configuration(variables, message):
+    env = {**os.environ, "ANTHROPIC_API_KEY": "test-key-for-pytest", "PYTHONPATH": BACKEND_DIR, **variables}
+    with tempfile.TemporaryDirectory() as empty_cwd:
+        result = subprocess.run([sys.executable, "-c", "import app.main"], env=env, cwd=empty_cwd,
+                                capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode != 0
+    assert message in result.stderr
+
+
+def test_the_periodic_jobs_include_the_account_sweep(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app import main
+
+    swept = threading.Event()
+
+    async def sweep():
+        swept.set()
+
+    monkeypatch.setattr(main.accounts, "sweep", sweep)
+    with TestClient(main.app):
+        assert swept.wait(5)
+    assert main.ACCOUNT_SWEEP_SECONDS == 3600
+
+
+def test_the_documented_sign_in_defaults_and_hidden_database_values():
+    """The limits and lives that docs/deployment.md states, when nothing is configured."""
+    from app.config import Settings
+    from app.database import engine
+
+    defaults = {name: field.default for name, field in Settings.model_fields.items()}
+    assert {name: defaults[name] for name in (
+        "sign_in_link_minutes", "session_idle_days", "session_max_days", "sign_in_emails_per_hour",
+        "sign_in_emails_per_address_per_hour", "sign_in_email_interval_seconds",
+        "sign_in_requests_per_ip_per_hour", "sign_in_attempts_per_ip", "smtp_security", "owner_email",
+    )} == {
+        "sign_in_link_minutes": 60, "session_idle_days": 30, "session_max_days": 180,
+        "sign_in_emails_per_hour": 20, "sign_in_emails_per_address_per_hour": 5,
+        "sign_in_email_interval_seconds": 60, "sign_in_requests_per_ip_per_hour": 5,
+        "sign_in_attempts_per_ip": 30, "smtp_security": "starttls", "owner_email": "",
+    }
+    assert engine.sync_engine.hide_parameters
 
 
 def test_startup_refuses_a_non_canonical_anthropic_base_url():

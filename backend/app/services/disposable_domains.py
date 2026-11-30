@@ -49,9 +49,13 @@ async def disposable_domains() -> frozenset[str]:
     return _domains
 
 
-async def is_disposable(email: str) -> bool:
-    domains = await disposable_domains()
+def is_listed(email: str, domains: frozenset[str]) -> bool:
+    """Whether the email's domain, or a parent domain, is in the set."""
     return any(candidate in domains for candidate in email_domain_candidates(email))
+
+
+async def is_disposable(email: str) -> bool:
+    return is_listed(email, await disposable_domains())
 
 
 def set_domains_for_tests(domains: set[str] | None) -> None:

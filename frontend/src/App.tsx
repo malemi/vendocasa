@@ -82,7 +82,8 @@ function HomePage() {
         onSignOut={session ? handleSignOut : undefined}
       >
         {session ? (
-          <ChatPanel onSessionLost={handleSessionLost} />
+          // Another account starts its own conversation.
+          <ChatPanel key={session.account.id} onSessionLost={handleSessionLost} />
         ) : (
           <SignInPanel notice={signInNotice} />
         )}

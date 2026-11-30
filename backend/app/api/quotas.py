@@ -21,6 +21,13 @@ def route_quota(account: Account = Depends(current_account)) -> None:
         raise _refuse(decision.retry_after_seconds)
 
 
+def sign_out_quota(account: Account = Depends(current_account)) -> None:
+    """The same ceiling for signing out, in a bucket of its own."""
+    decision = rate_limiter.check_sign_out(account.id)
+    if not decision.allowed:
+        raise _refuse(decision.retry_after_seconds)
+
+
 def identity_quota(request: Request, account: Account = Depends(current_account)) -> None:
     """The chat-level per-account and per-IP limits, for routes that reach
     paid or rate-limited third-party services (the geocoders)."""

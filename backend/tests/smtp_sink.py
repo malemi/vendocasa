@@ -41,12 +41,13 @@ def make_certificate(directory: Path) -> tuple[Path, Path]:
 @contextlib.contextmanager
 def smtp_sink(*, certificate: tuple[Path, Path] | None = None, implicit_tls: bool = False,
               offer_starttls: bool = True, refuse_login: bool = False, refuse_recipients: bool = False,
-              refuse_data: bool = False, hang_up_after_data: bool = False, quit_reply: str | None = "221 bye"):
+              data_reply: bytes = b"250 ok\r\n", hang_up_after_data: bool = False,
+              quit_reply: str | None = "221 bye"):
     """Run the server on a free loopback port for the length of the block.
 
-    The last five options make it misbehave: `hang_up_after_data` takes the
-    message and closes the connection without answering, and a `quit_reply` of
-    None closes it at QUIT."""
+    The last five options make it misbehave: `data_reply` answers the message,
+    which the sink keeps unless the reply refuses it; `hang_up_after_data` closes
+    the connection after that answer; a `quit_reply` of None closes it at QUIT."""
     sink = Sink()
     server_context = None
     if certificate:
@@ -104,13 +105,11 @@ def smtp_sink(*, certificate: tuple[Path, Path] | None = None, implicit_tls: boo
                     body = b""
                     while (chunk := reader.readline()) not in (b".\r\n", b""):
                         body += chunk
-                    if refuse_data:
-                        say("554 no")
-                        continue
-                    sink.messages.append((sender, recipients, body))
+                    if data_reply[:1] not in (b"4", b"5"):
+                        sink.messages.append((sender, recipients, body))
+                    connection.sendall(data_reply)
                     if hang_up_after_data:
                         return
-                    say("250 ok")
                 elif verb == "QUIT":
                     if quit_reply:
                         say(quit_reply)

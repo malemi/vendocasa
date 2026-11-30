@@ -366,6 +366,50 @@ async def test_an_unreachable_database_raises_and_never_admits(db, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_link_is_used_with_a_single_connection_and_no_domain_list_loaded(db, monkeypatch):
+    # Loading the list inside the transaction would wait for a second connection
+    # while this one holds the link's row: many such requests stall the API.
+    import app.database
+
+    engine = create_async_engine(async_database_url(TEST_DATABASE_URL), pool_size=1, max_overflow=0, pool_timeout=3)
+    monkeypatch.setattr(app.database, "engine", engine)
+    monkeypatch.setattr(accounts, "_engine", lambda: engine)
+    token = await accounts.create_link(ADDRESS)
+    disposable_domains.set_domains_for_tests(None)
+    try:
+        assert (await accounts.use_link(token)).account.email == ADDRESS
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_a_domain_list_that_cannot_be_loaded_leaves_the_link_unused(db, monkeypatch):
+    token = await accounts.create_link(ADDRESS)
+
+    async def broken():
+        raise RuntimeError("database down")
+
+    monkeypatch.setattr(accounts, "disposable_domains", broken)
+    with pytest.raises(RuntimeError):
+        await accounts.use_link(token)
+    monkeypatch.undo()
+    engine = create_async_engine(async_database_url(TEST_DATABASE_URL), poolclass=NullPool)
+    monkeypatch.setattr(accounts, "_engine", lambda: engine)
+    assert (await accounts.use_link(token)).account.email == ADDRESS
+
+
+@pytest.mark.asyncio
+async def test_deleting_an_account_deletes_its_links(db):
+    token = await accounts.create_link(ADDRESS)
+    await accounts.open_session_for(ADDRESS)
+    other = await accounts.create_link("luisa@example.com")
+    assert await accounts.delete_account(ADDRESS)
+    with pytest.raises(SignInRefused):
+        await accounts.use_link(token)
+    assert (await accounts.use_link(other)).account.email == "luisa@example.com"
+
+
+@pytest.mark.asyncio
 async def test_operator_commands_list_and_end_sessions(db):
     await accounts.open_session_for(ADDRESS)
     await accounts.open_session_for(ADDRESS)

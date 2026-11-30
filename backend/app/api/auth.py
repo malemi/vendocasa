@@ -12,7 +12,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from app.api.quotas import route_quota
+from app.api.quotas import sign_out_quota
 from app.auth import current_session_token
 from app.refusals import refusal
 from app.services import accounts, mailer
@@ -110,7 +110,7 @@ async def verify_link(body: VerifyRequest, request: Request) -> SessionResponse:
     )
 
 
-@session_router.post("/api/auth/sign-out", status_code=204, dependencies=[Depends(route_quota)])
+@session_router.post("/api/auth/sign-out", status_code=204, dependencies=[Depends(sign_out_quota)])
 async def sign_out(token: str = Depends(current_session_token)) -> Response:
     """End this session on the server. The account's other sessions stay valid."""
     try:

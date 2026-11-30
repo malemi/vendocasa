@@ -93,6 +93,16 @@ def test_signing_out_ends_the_session_on_the_server(client):
     assert replayed.json()["detail"]["error"] == "invalid_token"
 
 
+def test_other_calls_never_keep_a_session_from_being_ended(client, monkeypatch):
+    monkeypatch.setattr(settings, "route_requests_per_minute", 2)
+    account = "aaaa1111-0000-4000-8000-000000000001"
+    headers = auth_headers(account)
+    statuses = [client.get("/api/coefficients", headers=headers).status_code for _ in range(4)]
+    assert statuses == [200, 200, 429, 429]
+    assert client.post("/api/auth/sign-out", headers=headers).status_code == 204
+    assert client.get("/api/coefficients", headers=headers).status_code == 401
+
+
 def test_domain_candidates_cover_parent_domains():
     assert disposable_domains.email_domain_candidates("a@Mail.Tempmail.Example.") == [
         "mail.tempmail.example",

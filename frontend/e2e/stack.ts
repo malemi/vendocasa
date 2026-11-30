@@ -49,15 +49,20 @@ export async function forgetMessagesTo(email: string): Promise<void> {
   if (!deleted.ok) throw new Error(`Deleting the messages to ${email}: ${deleted.status}`);
 }
 
-/** A session obtained the way a user obtains it: request, email, link. */
-export async function signIn(email: string): Promise<TestSession> {
-  await forgetMessagesTo(email);
+/** Ask the backend to email a sign-in link. */
+export async function requestLink(email: string): Promise<void> {
   const requested = await fetch(`${API_URL}/api/auth/link`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ email }),
   });
   if (requested.status !== 202) throw new Error(`link for ${email}: ${requested.status}`);
+}
+
+/** A session obtained the way a user obtains it: request, email, link. */
+export async function signIn(email: string): Promise<TestSession> {
+  await forgetMessagesTo(email);
+  await requestLink(email);
   const token = new URLSearchParams(new URL(await signInLinkFor(email)).hash.slice(1)).get("accesso");
   const verified = await fetch(`${API_URL}/api/auth/verify`, {
     method: "POST",

@@ -11,6 +11,10 @@ import os
 
 os.environ.setdefault("ANTHROPIC_API_KEY", "test-key-for-pytest")
 os.environ.setdefault("OWNER_EMAIL", "owner@example.com")
+# The application's own engine must reach nothing: its periodic jobs run in every
+# test that opens the app, and would work on a developer's database. The tests in
+# integration/ use TEST_DATABASE_URL explicitly.
+os.environ["DATABASE_URL"] = "postgresql+psycopg://nobody:nobody@127.0.0.1:1/none"
 
 import pytest
 from fastapi.testclient import TestClient

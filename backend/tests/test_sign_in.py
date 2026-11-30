@@ -68,6 +68,10 @@ def test_a_request_sends_one_link_to_the_normalized_address(client, stubs):
     "mario@example.com\nBcc: altro@example.com", "mario@example.com, altro@example.com", "<mario@example.com>",
     '"mario"@example.com', "mario@exa_mple.com", "mario@-example.com", "mario@example..com",
     "mario@esempiò.it", "Kate@example.com", "m" * 65 + "@example.com", "m@" + "a" * 250 + ".com",
+    "\u00a0mario@example.com", "mario@example.com\u3000",
+    # RFC 2047 encoded words, which a mail header would decode
+    "=?utf-8?q?victim=40gmail=2ecom=2ca?=@attacker.example", "=?utf-8?q??=@example.com",
+    "=?utf-8?q?=0abcc?=@example.com",
     "mario@example.com.", "mario@[192.0.2.1]", "Mario <mario@example.com>", "mario@example.com;luisa@example.com",
 ])
 def test_an_unusable_address_is_refused_and_sends_nothing(client, stubs, value):
@@ -198,6 +202,24 @@ def test_sign_in_bodies_are_bounded(client, stubs):
         response = client.post(path, content=b'{"email": "' + b"a" * 5000 + b'"}',
                                headers={"Content-Type": "application/json"})
         assert response.status_code == 413, path
+
+
+FIELDS = {"/api/auth/link": "email", "/api/auth/verify": "token"}
+
+
+@pytest.mark.parametrize("path", sorted(FIELDS))
+@pytest.mark.parametrize("value", [
+    '"SECRET' + "u" * 400 + '\\udc00"',       # too long, with a lone surrogate
+    "[" * 1_900 + '"SECRET"' + "]" * 1_900,     # too deep to be written back
+    "NaN", '{"SECRET": 1}', '["SECRET"]', "SECRET", "",
+], ids=["surrogate", "deep", "nan", "object", "list", "not-json", "nothing"])
+def test_a_malformed_body_is_refused_without_being_echoed_or_logged(client, stubs, caplog, path, value):
+    body = f'{{"{FIELDS[path]}": {value}, "other": "SECRET"}}'
+    with caplog.at_level(logging.DEBUG):  # the client raises whatever the route does not handle
+        response = client.post(path, content=body.encode(), headers={"Content-Type": "application/json"})
+    assert response.status_code in (400, 422)
+    assert "SECRET" not in response.text and "SECRET" not in caplog.text
+    assert stubs.links == stubs.mails == stubs.used == []
 
 
 def test_logs_carry_no_address_and_no_token(client, stubs, monkeypatch, caplog):

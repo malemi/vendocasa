@@ -27,14 +27,16 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.config import settings
-from app.services.disposable_domains import is_disposable
+from app.services.disposable_domains import disposable_domains, is_listed
 
 TOKEN_BYTES = 32
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")  # secrets.token_urlsafe(TOKEN_BYTES)
 
 # The rule browsers apply to <input type="email"> (WHATWG HTML), plus at least
 # one dot in the domain. No character it allows can end a mail header, start
-# another one or add a recipient.
+# another one or add a recipient. The sequence "=?" is refused as well: it
+# starts an RFC 2047 encoded word, which a mail header decodes into other
+# characters, commas and line breaks included.
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 _EMAIL = re.compile(rf"[a-z0-9.!#$%&'*+/=?^_`{{|}}~-]{{1,64}}@{_LABEL}(?:\.{_LABEL})+")
 MAX_EMAIL_LENGTH = 254
@@ -84,11 +86,10 @@ class NewSession:
 
 def normalize_email(value: str) -> str:
     """The address's one canonical form: ASCII, trimmed, lower-case. Or InvalidEmail."""
-    email = value.strip()
-    if not email.isascii():  # before lower(), which folds some non-ASCII letters to ASCII
+    if not value.isascii():  # first: strip() and lower() both act on non-ASCII characters
         raise InvalidEmail(value)
-    email = email.lower()
-    if len(email) > MAX_EMAIL_LENGTH or not _EMAIL.fullmatch(email):
+    email = value.strip().lower()
+    if len(email) > MAX_EMAIL_LENGTH or "=?" in email or not _EMAIL.fullmatch(email):
         raise InvalidEmail(value)
     return email
 
@@ -207,10 +208,12 @@ async def use_link(token: str) -> NewSession:
     token, one of them gets the row and the others get nothing. The address's
     other links keep working until they expire, so someone who asks for links
     in another person's name cannot lock that person out. A refusal rolls
-    everything back.
+    everything back. The domain list is loaded first: loading it inside would
+    take a second connection from the pool while this one holds the row.
     """
     if not _well_formed(token):
         raise SignInRefused("invalid_link")
+    listed = await disposable_domains()
     async with _engine().begin() as conn:
         email = (
             await conn.execute(
@@ -224,7 +227,7 @@ async def use_link(token: str) -> NewSession:
         ).scalar_one_or_none()
         if email is None:
             raise SignInRefused("invalid_link")
-        if await is_disposable(email):
+        if is_listed(email, listed):
             raise SignInRefused("disposable_email")
         return await _open_session(conn, email)
 

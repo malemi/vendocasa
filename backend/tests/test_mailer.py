@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import email
 import email.policy
 import logging
 import shutil
 import ssl
+import threading
+import time
 
 import pytest
 
@@ -95,6 +98,51 @@ async def test_an_untrusted_certificate_gets_no_credential_and_no_message(mail, 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("security", ["starttls", "tls"])
+async def test_a_certificate_for_another_host_gets_no_credential(mail, certificate, trusted, monkeypatch, security):
+    with smtp_sink(certificate=certificate, implicit_tls=security == "tls") as sink:
+        mail(sink, security)
+        monkeypatch.setattr(settings, "smtp_host", "localhost")  # the certificate names 127.0.0.1
+        with pytest.raises(mailer.DeliveryFailed) as info:
+            await mailer.send_sign_in_link(RECIPIENT, TOKEN)
+    assert info.value.certain
+    assert sink.commands("AUTH") == [] and sink.messages == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("recipient", [
+    "=?utf-8?q?victim=40gmail=2ecom=2ca?=@attacker.example", "=?utf-8?q??=@example.com",
+    "=?utf-8?q?=0abcc?=@example.com", "a@example.com, b@example.com", "a@example.com\nBcc: b@example.com",
+])
+async def test_a_recipient_that_a_header_would_change_is_never_sent(mail, recipient):
+    with smtp_sink() as sink:
+        mail(sink, "none", credential=False)
+        with pytest.raises(mailer.DeliveryFailed) as info:
+            await mailer.send_sign_in_link(recipient, TOKEN)
+    assert info.value.certain
+    assert sink.transcript == []
+
+
+@pytest.mark.asyncio
+async def test_at_most_four_emails_leave_at_once(monkeypatch):
+    monkeypatch.setattr(settings, "public_url", "https://vendocasa.example")
+    monkeypatch.setattr(settings, "smtp_sender", "noreply@vendocasa.example")
+    lock, running, most = threading.Lock(), [0], [0]
+
+    def slow(message, recipient):
+        with lock:
+            running[0] += 1
+            most[0] = max(most[0], running[0])
+        time.sleep(0.03)
+        with lock:
+            running[0] -= 1
+
+    monkeypatch.setattr(mailer, "_deliver", slow)
+    await asyncio.gather(*(mailer.send_sign_in_link(f"a{i}@example.com", TOKEN) for i in range(16)))
+    assert most[0] == 4
+
+
+@pytest.mark.asyncio
 async def test_a_server_without_starttls_gets_no_credential(mail):
     with smtp_sink() as sink:
         mail(sink, "starttls")
@@ -106,7 +154,8 @@ async def test_a_server_without_starttls_gets_no_credential(mail):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("misbehaviour", "reason"), [
     ({"refuse_recipients": True}, "SMTPRecipientsRefused"),
-    ({"refuse_data": True}, "SMTPDataError"),
+    ({"data_reply": b"554 no\r\n"}, "SMTPDataError"),
+    ({"data_reply": b"451 later\r\n"}, "SMTPDataError"),
 ])
 async def test_an_explicit_refusal_is_certain_and_names_no_address(mail, caplog, misbehaviour, reason):
     with smtp_sink(**misbehaviour) as sink, caplog.at_level(logging.DEBUG):
@@ -132,8 +181,9 @@ async def test_a_refused_login_and_an_unreachable_server_are_certain(mail, certi
 
 
 @pytest.mark.asyncio
-async def test_a_connection_lost_after_the_data_leaves_the_outcome_unknown(mail):
-    with smtp_sink(hang_up_after_data=True) as sink:
+@pytest.mark.parametrize("reply", [b"", b"25", b"garbled\r\n", b"299 perhaps\r\n"])
+async def test_no_clear_answer_to_the_data_leaves_the_outcome_unknown(mail, reply):
+    with smtp_sink(data_reply=reply, hang_up_after_data=True) as sink:
         mail(sink, "none", credential=False)
         with pytest.raises(mailer.DeliveryFailed) as info:
             await mailer.send_sign_in_link(RECIPIENT, TOKEN)
@@ -151,7 +201,7 @@ async def test_an_error_at_quit_is_a_delivered_message(mail, reply):
 
 
 SAFE = {"public_url": "https://vendocasa.example", "smtp_security": "starttls",
-        "smtp_user": "noreply@vendocasa.example", "smtp_password": PASSWORD}
+        "smtp_sender": "noreply@vendocasa.example", "smtp_user": "noreply@vendocasa.example", "smtp_password": PASSWORD}
 LOCAL = {"public_url": "http://127.0.0.1:8098", "smtp_security": "none", "smtp_user": "", "smtp_password": ""}
 
 
@@ -164,6 +214,16 @@ LOCAL = {"public_url": "http://127.0.0.1:8098", "smtp_security": "none", "smtp_u
     {"public_url": "http://vendocasa.example"},
     {"public_url": "https://vendocasa.example/app"},
     {"public_url": "https://user@vendocasa.example"},
+    {"public_url": "https://:pw@vendocasa.example"},
+    {"public_url": "https://vendocasa.example#"},
+    {"public_url": "https://vendocasa.example?"},
+    {"public_url": "https://vendocasa.example "},
+    {"public_url": "https://vendo casa.example"},
+    {"public_url": "https://vendocasa.example:port"},
+    {"public_url": "https://"},
+    {"smtp_sender": "VendoCasa <noreply@vendocasa.example>"},
+    {"smtp_sender": "noreply@vendocàsa.example"},
+    {"smtp_sender": "noreply"},
     {"public_url": "javascript:alert(1)"},
 ])
 def test_an_unsafe_configuration_refuses_to_start(monkeypatch, unsafe):

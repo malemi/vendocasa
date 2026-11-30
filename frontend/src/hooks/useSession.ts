@@ -15,14 +15,21 @@ export interface SessionState {
 }
 
 // Taken before any component renders, so the token leaves the address bar at
-// once. Each token is exchanged a single time, whatever React does with effects.
-const initialToken = typeof window === "undefined" ? null : takeLinkToken();
+// once. It is spent when its exchange settles: a component that mounts again
+// must not use it again.
+let initialToken = typeof window === "undefined" ? null : takeLinkToken();
+
+// Exchanges under way, so that effects that run twice share one. A settled one
+// is forgotten: opening the same link again asks the server again.
 const exchanges = new Map<string, Promise<Session>>();
 
 function exchange(token: string): Promise<Session> {
   let pending = exchanges.get(token);
   if (!pending) {
-    pending = verifyLink(token);
+    pending = verifyLink(token).finally(() => {
+      exchanges.delete(token);
+      if (initialToken === token) initialToken = null;
+    });
     exchanges.set(token, pending);
   }
   return pending;
@@ -30,7 +37,7 @@ function exchange(token: string): Promise<Session> {
 
 export function useSession(): SessionState {
   const [session, setSession] = useState<Session | null>(currentSession);
-  const [link, setLink] = useState<LinkArrival>({ status: initialToken ? "pending" : "none" });
+  const [link, setLink] = useState<LinkArrival>(() => ({ status: initialToken ? "pending" : "none" }));
 
   useEffect(() => {
     let active = true;
