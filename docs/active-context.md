@@ -14,7 +14,10 @@ Scope: Current repository state, unresolved verification limits, and immediate n
 - **Code.** VendoCasa contains a FastAPI backend, a React/Vite frontend, OMI import scripts and Alembic migrations for PostgreSQL/PostGIS.
 - **Branch.** Branch `open-product` implements the open product with spending caps. Its execution plan is `docs/execution-plans/2026-11-25-open-product-with-caps.md`, an internal document kept on disk and not published. The plan tracks milestone progress.
   - The branch is pushed to GitHub, and its CI passes. It is not merged or deployed.
-  - Production still runs the earlier anonymous build, which the owner has blocked.
+  - Production still runs the earlier anonymous build on Railway and Vercel. On 2026-11-27 it still answered, but every database read failed. How the owner blocked it is not known.
+- **Hosting.** On 2026-11-30 the operator decided that everything runs on a server the operator runs, with no Supabase, Railway or Vercel: neither the services nor Supabase's software. The brief `docs/briefs/2026-11-30-everything-on-this-server.md`, an internal document, records the decision, supersedes the self-host brief of 2026-11-27, and is approved. Its plan, `docs/execution-plans/2026-11-30-everything-on-this-server.md`, is in review.
+  - Branch `self-host` holds the earlier deployment code, which still uses Supabase's Postgres image and Auth. It passed its rehearsal on loopback ports and its milestone review on 2026-11-27, and is about to change: sign-in moves into the backend, and the database becomes plain PostgreSQL with PostGIS.
+  - Nothing is public yet.
 - **On that branch:**
   - every API route except `/api/health` requires a Supabase Auth account;
   - model and paid geocoding calls are charged against monthly caps ($1 per account, $100 in total) in a PostgreSQL ledger;
@@ -29,26 +32,21 @@ Scope: Current repository state, unresolved verification limits, and immediate n
 
 ## Unresolved
 
-- **Production facts not established:**
-  - deploy triggers on Railway's and Vercel's side, and how the service is blocked;
-  - database grants and exposed schemas, and which schema holds PostGIS;
-  - the Supabase signing-key type and the auth settings;
-  - any `ANTHROPIC_MODEL` override;
-  - the loaded semesters' validation.
+- **Transaction records.** The records entered by hand exist only in the hosted Supabase database. They are neither read nor copied, so the new service starts with none, unless the operator exports them. If the hosted project was paused by 2026-09-09, its 90-day restore window may close by 2026-12-08.
 - **Operator-held inputs pending:**
-  - Railway, Vercel and Supabase access;
-  - an SMTP provider with a sending domain;
-  - the owner's email;
+  - the OMI archive, which the operator downloads with SPID;
+  - a model-provider key, a mail account and the owner's email;
+  - the public hostname;
   - a provider-reported cost source (a Console reading or an Admin API key);
-  - a model-provider key for the real-model cost measurement.
+  - closing Railway and Vercel, which only the operator can do. The old anonymous build still answered there on 2026-11-27.
 - **Python dependency audit.** The permission system refused `pip-audit` in this session, for the final reviewer and for the lead. The final reviewer then queried the OSV vulnerability database directly for the 54 packages pinned in `backend/requirements.lock`: no advisories. A control query with known-vulnerable versions returned advisories. That query went around the refusal, so the operator decides whether it stands as the audit.
-- **Not yet run:** the real-model cost measurement. The production image has been built and run only for arm64, on this machine. Railway builds it for amd64, for which the locked packages' hashes check out.
+- **Not yet run:** the real-model cost measurement. It runs inside the production caps test. The production image has been built and run for arm64. A pip hash check for amd64 also passes.
 - **Agent prompt language.** The system prompt in `backend/app/services/agent.py` is in Italian, against the rule that prompts are written in English. It predates this workstream. Translating it changes the model's instructions, so it waits for the real-model measurement.
 - **Unverified claims.**
   - Legal interpretations rest on the sources cited in [legal](legal.md).
-  - Hosted Supabase Auth behavior has not been read back. The local stack, CLI 3.4.0, has been exercised.
 
 ## Next
 
-- Finish M6: `doc-end`, then the final review.
-- With the operator-held inputs, run M7: inspection, migrations, Auth configuration, deploy, the cap test, and reopening.
+- Review the brief and the plan for the change, then implement it on branch `self-host`: accounts and sign-in in the backend, the database image, the removal of Supabase, Railway and Vercel from the repository.
+- Rehearse it on loopback ports, then run `doc-end` and the final review, which also close the open-product plan's M6. The operator's decision on the Python dependency audit is still open.
+- With the operator-held inputs, cut over: import the OMI archive, publish the hostname, run the cap test, and reopen.
