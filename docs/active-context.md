@@ -14,13 +14,13 @@ Scope: Current repository state, unresolved verification limits, and immediate n
 - **Product.** VendoCasa is an open product: anyone signs in with an emailed link and receives valuations, within monthly spending caps ($1 per account, $100 in total).
 - **Code.** A FastAPI backend, a React/Vite frontend, OMI import scripts and Alembic migrations for PostgreSQL/PostGIS.
 - **Hosting.** On 2026-11-30 the operator decided that everything runs on a server the operator runs, with none of the earlier managed platforms and none of their software. The brief `docs/briefs/2026-11-30-everything-on-this-server.md` and the plan `docs/execution-plans/2026-11-30-everything-on-this-server.md` govern the work. They are internal documents, kept on disk and not published; the plan tracks its progress.
-- **Branch `main`** holds that work and the open product since 2026-11-30, after the final review approved it. Its CI passes. It is not deployed.
+- **Branch `main`** holds that work and the open product since 2026-11-30, after the final review approved it. Its CI passes. It is not deployed on the server.
   - Sign-in is in the backend: links, sessions and email limits in PostgreSQL, and the email over SMTP.
   - Model and paid geocoding calls are charged against the caps in a PostgreSQL ledger.
   - Imports publish each semester in one transaction, with a completion record.
   - The deployment is one Docker Compose project: the database, the backend and a web gateway ([deployment](deployment.md)).
-- **Rehearsal.** On loopback, the production definition passed the browser journeys, the deployment checks under production limits, the import of a synthetic semester, the dumps with a restore, and the searches for secrets, tokens, addresses and tax codes. The rehearsal is torn down; its three images stay, and are the ones that production runs.
-- **Nothing is public on the new stack.** Since the merge, the earlier site's address on Vercel answers 404, and Railway answers that the earlier backend's application does not exist. Vercel's project is still connected to the repository; only the operator can close it.
+- **Rehearsal.** On loopback, the production definition passed the browser journeys, the deployment checks under production limits, the import of a synthetic semester, the dumps with a restore, and the searches for secrets, tokens, addresses and tax codes. The rehearsal is torn down; its three images stay, and are the ones that production will run.
+- **Nothing is public on the new stack.** Since the merge, Vercel serves the merge commit without a build: the earlier site's root and old routes answer 404, and only files of the public repository answer under their paths. Railway answers that the earlier backend's application does not exist. Vercel's project is still connected to the repository; only the operator can close it.
 - **Single worker.** Upload storage and request limits stay in process memory, which requires one worker. The Dockerfile pins it.
 - **Tests.** [Deployment](deployment.md) says how to run each suite.
   - Backend unit tests are in `backend/tests/`; the real-database ones, in `backend/tests/integration/`, need `TEST_DATABASE_URL`.
