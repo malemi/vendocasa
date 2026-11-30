@@ -19,6 +19,7 @@ services:
   mailpit:
     <<: *hardening
     image: axllent/mailpit@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+    user: "${HOST_UID:?}:${HOST_GID:?}"
     networks: [edge]
     ports:
       - "127.0.0.1:${MAILPIT_PORT:?}:8025"

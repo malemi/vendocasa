@@ -4,7 +4,7 @@
     deploy/search_absent.py <vendocasa|vendocasa-rehearsal> [<evidence path> ...]
 
 - Container logs (the rehearsal's mail catcher excepted): sign-in link and
-  session tokens, and email addresses.
+  session tokens, email addresses and tax codes.
 - The latest daily and on-change dumps, decompressed, because a search of a
   compressed dump finds nothing even when a value is there: tokens and tax
   codes. The daily dump must also list no data of app.session and
@@ -115,14 +115,15 @@ def main(argv: list[str]) -> int:
 
     # Logs: a planted line, which a later run leaves out, and then what the rest holds.
     subprocess.run(["docker", "exec", containers["backend"], "sh", "-c",
-                    f"echo '{mark} {token} planted@example.test' > /proc/1/fd/1"], check=True)
+                    f"echo '{mark} {token} planted@example.test {PLANTED_NAME}' > /proc/1/fd/1"], check=True)
     planted_lines = [line for line in project.logs(containers["backend"]).splitlines()
                      if line.startswith(mark.encode())]
-    report(len(planted_lines) == 1 and found(planted_lines[0], TOKEN, ADDRESS) == 2,
-           "the log search finds its planted token and address", f"{len(planted_lines)} line")
-    held = {service: found(PLANTED_LINE.sub(b"", project.logs(cid)), TOKEN, ADDRESS)
+    report(len(planted_lines) == 1
+           and all(found(planted_lines[0], pattern) == 1 for pattern in (TOKEN, ADDRESS, TAX_CODE)),
+           "the log search finds its planted token, address and tax code", f"{len(planted_lines)} line")
+    held = {service: found(PLANTED_LINE.sub(b"", project.logs(cid)), TOKEN, ADDRESS, TAX_CODE)
             for service, cid in containers.items()}
-    report(not any(held.values()), "no token and no address in the container logs",
+    report(not any(held.values()), "no token, address or tax code in the container logs",
            ", ".join(f"{service} {count}" for service, count in sorted(held.items())))
 
     with tempfile.TemporaryDirectory() as tmp:
