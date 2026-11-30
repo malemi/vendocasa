@@ -185,7 +185,7 @@ Some KMLs (notably Bolzano/South Tyrol municipalities with German characters) co
 3. On `XMLSyntaxError`, decodes as UTF-8 with `errors="replace"` and re-parses
 4. A file that still cannot be parsed is logged and skipped
 
-A placemark whose municipality and zone have no row in the ZONE CSV is skipped and counted (`placemarks_skipped`). A placemark without a zone code or a usable polygon, and a zone that comes a second time, are dropped without being counted. None of these stops the semester from being recorded complete: the log shows the skipped files and the count, and the completion record holds the number of zones stored.
+A placemark whose municipality and zone have no row in the ZONE CSV is skipped and counted (`placemarks_skipped`). A placemark with no code at all (no `LINKZONA`, `CODCOM` or `CODZONA`, and no zone in its name), one without a usable polygon, and a zone that comes a second time are dropped without being counted. None of these stops the semester from being recorded complete, as long as one zone is stored: the log shows the skipped files and the count, and the completion record holds the number of zones stored.
 
 ## Zone Insert with Savepoints
 
