@@ -1,8 +1,8 @@
 # The web gateway of the server deployment (deploy/compose.yaml).
 #
-# :8080, published on loopback only, serves the built frontend and routes
-# /api to the backend and /auth/v1 to Auth. The host Caddy (host-site.caddy)
-# or, in the rehearsal, its stand-in is the only client.
+# :8080, published on loopback only, serves the built frontend and routes /api
+# to the backend. The host Caddy (host-site.caddy) or, in the rehearsal, its
+# stand-in is the only client.
 #
 # Client addresses: the gateway trusts exactly one proxy, TRUSTED_PROXY, the
 # address from which Docker's userland proxy relays every connection to the
@@ -12,7 +12,7 @@
 # be used: it includes 127.0.0.0/8 and the private ranges, so a client with
 # such an address would be skipped and every request would collapse to the
 # proxy's address. The gateway REPLACES X-Forwarded-For with {client_ip}, so
-# the backend and Auth receive exactly one address.
+# the backend receives exactly one address.
 {
 	admin off
 	auto_https off
@@ -24,49 +24,21 @@
 }
 
 :8080 {
-	route {
-		# No Supabase API other than Auth exists here, and the admin API is
-		# never served on this listener. These answer 404 before any
-		# fallback to the single-page app.
-		@unserved path /auth/v1/admin /auth/v1/admin/* /rest/* /graphql/* /storage/* /realtime/* /functions/* /pg/*
-		respond @unserved 404
-
-		handle /api/* {
-			request_body {
-				max_size 7MB
-			}
-			reverse_proxy backend:8000 {
-				header_up X-Forwarded-For {client_ip}
-			}
+	handle /api/* {
+		request_body {
+			max_size 7MB
 		}
-
-		handle_path /auth/v1/* {
-			request_body {
-				max_size 64KB
-			}
-			reverse_proxy auth:9999 {
-				header_up X-Forwarded-For {client_ip}
-			}
-		}
-
-		handle {
-			root * /srv
-			encode gzip
-			try_files {path} /index.html
-			file_server
+		reverse_proxy backend:8000 {
+			header_up X-Forwarded-For {client_ip}
 		}
 	}
-}
 
-# Auth with its admin API, for the rehearsal's harness only. Reachable on the
-# edge network; production publishes nothing for it.
-:8081 {
-	route {
-		handle_path /auth/v1/* {
-			reverse_proxy auth:9999 {
-				header_up X-Forwarded-For {client_ip}
-			}
-		}
-		respond 404
+	handle {
+		# A page that opened this one keeps no hold on it.
+		header Cross-Origin-Opener-Policy same-origin
+		root * /srv
+		encode gzip
+		try_files {path} /index.html
+		file_server
 	}
 }

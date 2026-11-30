@@ -6,13 +6,14 @@
 # For each container, only named `docker inspect` fields: user, read-only
 # root, capabilities, security options, memory and process limits, log
 # driver and caps, networks and published ports. Never the environment, which
-# holds the secrets. For Auth, an allow-list of non-secret variables with their
-# values: the database URL, the signing secret and the SMTP user and password
-# never pass the filter. Then Docker's raw-table rules for the project's
-# published ports, which drop packets that arrive for them on any interface
-# other than loopback.
+# holds the secrets. Then the attributes of the database's login roles, its
+# owner, extensions and log verbosity; the backend's effective settings, through
+# an allow-list that names no secret; and Docker's raw-table rules for the
+# project's published ports, which drop packets that arrive for them on any
+# interface other than loopback.
 set -euo pipefail
 
+here=$(cd "$(dirname "$0")" && pwd)
 project=${1:?usage: deploy/readback.sh <project>}
 containers=$(docker ps -q --filter "label=com.docker.compose.project=$project" | sort)
 if [ -z "$containers" ]; then
@@ -35,13 +36,29 @@ echo "edge network:"
 docker network inspect "${project}_edge" --format '  {{.Name}} internal={{.Internal}} {{range .IPAM.Config}}subnet={{.Subnet}} gateway={{.Gateway}}{{end}}'
 docker network inspect "${project}_data" --format '  {{.Name}} internal={{.Internal}}'
 
-auth=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter "label=com.docker.compose.service=auth")
-if [ -n "$auth" ]; then
-  echo
-  echo "auth settings (allow-listed, non-secret):"
-  allow='^(API_EXTERNAL_URL|GOTRUE_(SITE_URL|URI_ALLOW_LIST|JWT_ISSUER|JWT_EXP|JWT_AUD|JWT_VALID_METHODS|JWT_ADMIN_ROLES|DISABLE_SIGNUP|EXTERNAL_[A-Z0-9_]+_ENABLED|MAILER_AUTOCONFIRM|MAILER_SECURE_EMAIL_CHANGE_ENABLED|MAILER_OTP_LENGTH|MAILER_OTP_EXP|MAILER_URLPATHS_[A-Z_]+|RATE_LIMIT_[A-Z_]+|SMTP_HOST|SMTP_PORT|SMTP_ADMIN_EMAIL|SMTP_SENDER_NAME|SMTP_MAX_FREQUENCY|SMS_AUTOCONFIRM|MFA_[A-Z_]+|HOOK_BEFORE_USER_CREATED_ENABLED|HOOK_BEFORE_USER_CREATED_URI|SECURITY_REFRESH_TOKEN_ROTATION_ENABLED|SECURITY_REFRESH_TOKEN_REUSE_INTERVAL|SECURITY_MANUAL_LINKING_ENABLED))='
-  docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$auth" | grep -E "$allow" | sort | sed 's/^/  /'
-fi
+echo
+echo "database login roles (superuser, createrole, createdb, replication, bypassrls):"
+"$here/compose.sh" "$project" exec -T db psql -U postgres -d vendocasa -AtX -F ' ' -c \
+  "SELECT rolname, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls FROM pg_roles WHERE rolcanlogin ORDER BY 1" | sed 's/^/  /'
+echo "database owner, extensions and log verbosity (terse: no row, so no address, in the log):"
+"$here/compose.sh" "$project" exec -T db psql -U postgres -d vendocasa -AtX -F ' ' -c \
+  "SELECT 'owner', pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'vendocasa' UNION ALL SELECT extname, extversion FROM pg_extension UNION ALL SELECT name, setting FROM pg_settings WHERE name = 'log_error_verbosity'" | sed 's/^/  /'
+
+echo
+echo "backend settings (allow-listed, non-secret):"
+"$here/compose.sh" "$project" exec -T backend python -c '
+from app.config import settings
+for name in ("public_url", "smtp_host", "smtp_port", "smtp_security", "smtp_sender", "cors_origins",
+             "sign_in_link_minutes", "session_idle_days", "session_max_days", "sign_in_emails_per_hour",
+             "sign_in_emails_per_address_per_hour", "sign_in_email_interval_seconds",
+             "sign_in_requests_per_ip_per_hour", "sign_in_attempts_per_ip", "rate_limit_per_minute",
+             "rate_limit_per_day", "rate_limit_global_daily_model_calls", "route_requests_per_minute",
+             "account_monthly_cap_usd", "global_monthly_cap_usd", "anthropic_model", "anthropic_base_url",
+             "enable_api_docs"):
+    print(f"  {name}={getattr(settings, name)}")
+for name in ("owner_email", "smtp_user", "smtp_password", "anthropic_api_key", "google_geocoding_api_key"):
+    print(f"  {name}: {'"'"'set'"'"' if getattr(settings, name) else '"'"'empty'"'"'}")
+'
 
 echo
 echo "raw-table rules for published loopback ports:"

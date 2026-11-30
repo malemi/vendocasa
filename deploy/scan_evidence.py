@@ -3,19 +3,16 @@
 
     deploy/scan_evidence.py <vendocasa|vendocasa-rehearsal> <path> [<path>...]
 
-The values are the project's generated database passwords, signing secret
-and service key (~/.config/vendocasa/<project>/generated.env) and, for
-production, the operator's provider key, SMTP password and source database
-URL with its password (~/.config/vendocasa/secrets.env). The public client
-key is public and is not searched. Every file under the given paths is read
-as bytes. The scan prints only file names and match counts, never a value,
+The values are the project's generated database passwords
+(~/.config/vendocasa/<project>/generated.env) and, for production, the
+operator's provider key and mail password (~/.config/vendocasa/secrets.env).
+Every file under the given paths is read as bytes. The scan prints only file names and match counts, never a value,
 and exits with 1 when it finds any. Python standard library only.
 """
 
 from __future__ import annotations
 
 import sys
-import urllib.parse
 from pathlib import Path
 
 CONFIG = Path.home() / ".config" / "vendocasa"
@@ -38,15 +35,12 @@ def read_env(path: Path) -> dict[str, str]:
 
 def secret_values(project: str) -> dict[str, bytes]:
     generated = read_env(CONFIG / project / "generated.env")
-    found = {name: generated.get(name, "") for name in
-             ("POSTGRES_PASSWORD", "AUTH_DB_PASSWORD", "JWT_SECRET", "SERVICE_ROLE_KEY")}
+    found = {name: generated.get(name, "") for name in ("POSTGRES_PASSWORD", "APP_DB_PASSWORD")}
+    missing = [name for name, value in found.items() if not value]
     if project == "vendocasa":
         operator = read_env(CONFIG / "secrets.env")
-        for name in ("ANTHROPIC_API_KEY", "SMTP_PASS", "SUPABASE_SOURCE_DATABASE_URL"):
+        for name in ("ANTHROPIC_API_KEY", "SMTP_PASSWORD"):
             found[name] = operator.get(name, "")
-        password = urllib.parse.urlsplit(found["SUPABASE_SOURCE_DATABASE_URL"]).password or ""
-        found["source database password"] = urllib.parse.unquote(password)
-    missing = [name for name in ("POSTGRES_PASSWORD", "JWT_SECRET") if not found[name]]
     if missing:
         raise SystemExit(f"scan_evidence.py: {', '.join(missing)} not found for {project}")
     return {name: value.encode() for name, value in found.items() if len(value) >= MIN_LENGTH}

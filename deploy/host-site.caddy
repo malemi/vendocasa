@@ -6,9 +6,7 @@
 # and imported by /etc/caddy/Caddyfile.
 #
 # The host Caddy trusts no proxy, so it replaces any X-Forwarded-For a visitor
-# sends with the address it observed. Auth's admin API is never served here.
+# sends with the address it observed.
 SITE_ADDRESS {
-	@admin path /auth/v1/admin /auth/v1/admin/*
-	respond @admin 404
 	reverse_proxy UPSTREAM
 }

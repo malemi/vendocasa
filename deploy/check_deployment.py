@@ -1,35 +1,40 @@
 #!/usr/bin/env python3
-"""Access, exposure and client-identity checks of a VendoCasa deployment.
+"""Access and client-identity checks of a VendoCasa deployment.
 
     deploy/check_deployment.py --project vendocasa-rehearsal --base-url http://127.0.0.1:8098 \
-        --account-domain vendocasa.test [--email-rate]
+        --account-domain vendocasa.test --mailpit http://127.0.0.1:8096
     deploy/check_deployment.py --project vendocasa --base-url https://<hostname> \
         --account-domain <a domain the operator controls>
 
 Requests go to --base-url, the first proxy: the rehearsal's stand-in, or the
 host Caddy through the public hostname. Each request is bound to a chosen
-local source address (127.0.0.2, .3, .4): over loopback the server reaches its
+local source address (127.0.0.2 and up): over loopback the server reaches its
 own public address from them, so the first proxy sees distinct clients.
 
 Checks, all under the production request limits:
-1. every registered /api route except /api/health refuses without a token;
-2. Supabase's other API prefixes and Auth's admin API answer 404;
-3. Auth's public settings: email only, no autoconfirm, no anonymous sign-in;
-4. a direct sign-up (/signup and /otp) with a listed disposable domain is
-   refused, and no account appears;
-5. the one-time code behind a generated link has 10 digits;
-6. backend client identity: two accounts send three uploads each from
+0. the site's page is served, isolated from a page that opened it;
+1. every registered /api route except the public ones refuses without a
+   session and with an unknown one;
+2. a listed disposable domain is refused, and leaves no link and no account;
+3. a session opened on the server works, and stops working after sign-out;
+4. client identity on uploads: two accounts send three uploads each from
    127.0.0.2, every request with a different forged X-Forwarded-For. The sixth
    is refused; an upload from 127.0.0.3 by a third account is accepted;
-7. Auth client identity: 31 verifications with invalid codes from 127.0.0.2,
-   each with a forged header; the last are refused with 429, and one from
+5. client identity on verification: 31 invalid link tokens from 127.0.0.2,
+   each with a forged header; the last is refused with 429, and one from
    127.0.0.3 is not;
-8. with --email-rate (rehearsal only, after an Auth restart): sign-in requests
-   for 21 new addresses from 127.0.0.4 send 20 emails, and the 21st is refused.
+6. client identity on link requests, without sending mail: six requests for a
+   listed disposable domain from 127.0.0.4, each with a forged header, are five
+   403 and then 429, and one from 127.0.0.5 is 403. The limit comes first;
+7. with --mailpit (rehearsal only, because it sends mail): one email a minute
+   and five an hour per address, and twenty emails an hour in total, counted in
+   the mail catcher, with the total holding across a backend restart.
 
-Accounts are created and deleted through backend/scripts/auth_admin.py in a
-one-off backend container; the service key reaches it through the
-environment, and session tokens are never printed. Exit status 1 when any
+Checks 2, 6 and 7 use loopback sources of their own, so that none uses up
+another's limit.
+
+Accounts are made and deleted through backend/scripts/accounts.py in a one-off
+backend container; session tokens are never printed. Exit status 1 when any
 check fails. Python standard library only.
 """
 
@@ -38,20 +43,18 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
-import os
 import secrets
 import ssl
 import subprocess
 import sys
 import time
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CONFIG = Path.home() / ".config" / "vendocasa"
 TINY_PDF = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n"
-UNSERVED = ["/rest/v1/", "/rest/v1/zones", "/graphql/v1", "/storage/v1/object/x", "/realtime/v1/websocket",
-            "/functions/v1/x", "/pg/query", "/auth/v1/admin", "/auth/v1/admin/users"]
+PUBLIC = {("GET", "/api/health"), ("POST", "/api/auth/link"), ("POST", "/api/auth/verify")}
 
 failures: list[str] = []
 
@@ -60,18 +63,6 @@ def report(ok: bool, name: str, detail: str = "") -> None:
     print(f"{'PASS' if ok else 'FAIL'} {name}{': ' + detail if detail else ''}", flush=True)
     if not ok:
         failures.append(name)
-
-
-def read_env(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
-    for line in path.read_text().splitlines():
-        key, sep, value = line.partition("=")
-        if sep:
-            value = value.strip()
-            if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
-                value = value[1:-1]
-            values[key.strip()] = value
-    return values
 
 
 class Target:
@@ -102,21 +93,30 @@ class Target:
         return status, data
 
 
-class Admin:
-    """auth_admin.py in a one-off backend container of the project."""
+class Operator:
+    """backend/scripts/accounts.py and SQL, in the project's containers."""
 
     def __init__(self, project: str) -> None:
         self.project = project
-        self.env = {**os.environ, **read_env(CONFIG / project / "admin.env")}
 
-    def run(self, *args: str) -> str:
-        command = [str(HERE / "compose.sh"), self.project, "run", "--rm", "--no-deps", "-T",
-                   "-e", "AUTH_ADMIN_URL", "-e", "SERVICE_ROLE_KEY", "backend",
-                   "python", "-m", "scripts.auth_admin", *args]
-        result = subprocess.run(command, env=self.env, capture_output=True, text=True, check=False)
+    def _run(self, args: list[str], what: str) -> str:
+        result = subprocess.run([str(HERE / "compose.sh"), self.project, *args],
+                                capture_output=True, text=True, check=False)
         if result.returncode != 0:
-            raise RuntimeError(f"auth_admin {args[0]} failed: {result.stderr.strip()[-400:]}")
-        return result.stdout.strip().splitlines()[-1]
+            raise RuntimeError(f"{what} failed: {result.stderr.strip()[-400:]}")
+        return result.stdout.strip()
+
+    def accounts(self, *args: str) -> str:
+        output = self._run(["run", "--rm", "--no-deps", "-T", "backend", "python", "-m", "scripts.accounts", *args],
+                           f"accounts {args[0]}")
+        return output.splitlines()[-1] if output else ""
+
+    def sql(self, statement: str) -> str:
+        return self._run(["exec", "-T", "db", "psql", "-U", "postgres", "-d", "vendocasa", "-AtX", "-c", statement],
+                         "sql")
+
+    def restart_backend(self) -> None:
+        self._run(["up", "-d", "--no-deps", "--force-recreate", "--wait", "backend"], "backend restart")
 
     def routes(self) -> list[tuple[str, str]]:
         # The generated OpenAPI schema lists every route however routers are
@@ -126,13 +126,9 @@ class Admin:
                 "for path, operations in app.openapi()['paths'].items():\n"
                 "    for method in sorted(operations):\n"
                 "        print(method.upper(), path)\n")
-        command = [str(HERE / "compose.sh"), self.project, "run", "--rm", "--no-deps", "-T", "backend",
-                   "python", "-c", code]
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
-        if result.returncode != 0:
-            raise RuntimeError(f"route listing failed: {result.stderr.strip()[-400:]}")
+        output = self._run(["run", "--rm", "--no-deps", "-T", "backend", "python", "-c", code], "route listing")
         pairs = []
-        for line in result.stdout.splitlines():
+        for line in output.splitlines():
             method, _, path = line.partition(" ")
             if method in {"GET", "POST", "PUT", "PATCH", "DELETE"} and path.startswith("/api"):
                 pairs.append((method, path))
@@ -153,76 +149,66 @@ def multipart_pdf() -> tuple[bytes, str]:
     return body, f"multipart/form-data; boundary={boundary}"
 
 
-def check_anonymous(target: Target, admin: Admin) -> None:
-    routes = admin.routes()
-    report(len(routes) > 10, "route list", f"{len(routes)} method-and-path pairs")
+def check_anonymous(target: Target, operator: Operator) -> None:
+    routes = operator.routes()
+    report(PUBLIC <= set(routes) and len(routes) > 12, "route list", f"{len(routes)} method-and-path pairs")
     status, _, _ = target.request("GET", "/api/health")
     report(status == 200, "health is public", str(status))
-    refused = []
-    for method, path in routes:
-        if path == "/api/health":
-            continue
-        body = b"{}" if method in {"POST", "PUT", "PATCH"} else None
-        status, headers, _ = target.request(method, concrete(path), body=body,
-                                            headers={"content-type": "application/json"} if body else {})
-        if status != 401 or "bearer" not in headers.get("www-authenticate", "").lower():
-            refused.append(f"{method} {path} -> {status}")
-    report(not refused, "every protected route refuses without a token",
-           "; ".join(refused) if refused else f"{len(routes) - 1} routes answered 401")
+    protected = [pair for pair in routes if pair not in PUBLIC]
+    for name, credential in (("without a session", {}), ("with an unknown session",
+                                                         {"authorization": f"Bearer {secrets.token_urlsafe(32)}"})):
+        wrong = []
+        for method, path in protected:
+            body = b"{}" if method in {"POST", "PUT", "PATCH"} else None
+            headers = {**credential, **({"content-type": "application/json"} if body else {})}
+            status, answered, _ = target.request(method, concrete(path), body=body, headers=headers)
+            if status != 401 or "bearer" not in answered.get("www-authenticate", "").lower():
+                wrong.append(f"{method} {path} -> {status}")
+        report(not wrong, f"every protected route refuses {name}",
+               "; ".join(wrong) or f"{len(protected)} routes answered 401")
 
 
-def check_unserved(target: Target) -> None:
-    wrong = []
-    for path in UNSERVED:
-        status, _, _ = target.request("GET", path)
-        if status != 404:
-            wrong.append(f"{path} -> {status}")
-    report(not wrong, "no Data API, storage, functions or admin API", "; ".join(wrong) or f"{len(UNSERVED)} paths 404")
-
-
-def check_settings(target: Target) -> None:
-    status, _, data = target.request("GET", "/auth/v1/settings")
-    try:
-        settings = json.loads(data)
-    except ValueError:
-        report(False, "auth settings", f"HTTP {status}, not JSON")
-        return
-    external = settings.get("external", {})
-    enabled = sorted(name for name, on in external.items() if on)
-    ok = (status == 200 and enabled == ["email"] and settings.get("disable_signup") is False
-          and settings.get("mailer_autoconfirm") is False)
-    report(ok, "auth settings: email only, signup open, confirmation required",
-           f"enabled={enabled} disable_signup={settings.get('disable_signup')} "
-           f"mailer_autoconfirm={settings.get('mailer_autoconfirm')}")
-
-
-def check_disposable(target: Target, admin: Admin) -> None:
+def listed_domain() -> str:
     domains = [line.strip() for line in (HERE.parent / "backend/data/disposable_domains.txt").read_text().splitlines()
                if line.strip() and not line.startswith("#")]
-    domain = domains[len(domains) // 2]
+    return domains[len(domains) // 2]
+
+
+def check_page(target: Target) -> None:
+    status, headers, body = target.request("GET", "/")
+    report(status == 200 and b'<div id="root">' in body, "the site's page is served", str(status))
+    report(headers.get("cross-origin-opener-policy") == "same-origin", "the page is isolated from its opener",
+           str(headers.get("cross-origin-opener-policy")))
+
+
+def check_disposable(target: Target, operator: Operator) -> None:
+    domain = listed_domain()
     email = f"check-{secrets.token_hex(4)}@{domain}"
-    otp_status, otp_body = target.json("POST", "/auth/v1/otp", {"email": email, "create_user": True}, source="127.0.0.4")
-    signup_status, _ = target.json("POST", "/auth/v1/signup",
-                                             {"email": email, "password": secrets.token_urlsafe(18)}, source="127.0.0.4")
-    exists = admin.run("exists", "--email", email)
-    ok = otp_status >= 400 and signup_status >= 400 and exists == "absent"
-    report(ok, f"disposable domain refused ({domain})",
-           f"otp={otp_status} signup={signup_status} account={exists}; "
-           f"{otp_body[:120].decode(errors='replace')}")
+    status, data = target.json("POST", "/api/auth/link", {"email": email}, source="127.0.0.6")
+    rows = operator.sql(f"SELECT (SELECT count(*) FROM app.sign_in_link WHERE email = '{email}') || ' ' || "
+                        f"(SELECT count(*) FROM app.account WHERE email = '{email}')")
+    report(status == 403 and b"disposable_email" in data and rows == "0 0", f"disposable domain refused ({domain})",
+           f"HTTP {status}; links and accounts: {rows}")
 
 
-def check_code_length(admin: Admin, email: str) -> None:
-    line = admin.run("otp-length", "--email", email)
-    report(line == "length=10 digits=True", "one-time code length", line)
+def check_session(target: Target, operator: Operator, domain: str) -> None:
+    email = f"session-{secrets.token_hex(3)}@{domain}"
+    try:
+        headers = {"authorization": f"Bearer {operator.accounts('session', '--email', email)}"}
+        before, _, _ = target.request("GET", "/api/semesters", headers=headers)
+        out, _, _ = target.request("POST", "/api/auth/sign-out", headers=headers)
+        after, _, _ = target.request("GET", "/api/semesters", headers=headers)
+        report((before, out, after) == (200, 204, 401), "a session works until it is signed out",
+               f"before {before}, sign-out {out}, after {after}")
+    finally:
+        operator.accounts("delete", "--email", email)
 
 
-def check_backend_identity(target: Target, admin: Admin, domain: str) -> None:
+def check_upload_identity(target: Target, operator: Operator, domain: str) -> None:
     tag = secrets.token_hex(3)
     emails = [f"identity-{tag}-{name}@{domain}" for name in ("a", "b", "c")]
     try:
-        for email in emails:
-            admin.run("create-user", "--email", email)
-        tokens = [admin.run("session", "--email", email) for email in emails]
+        tokens = [operator.accounts("session", "--email", email) for email in emails]
         statuses = []
         for i in range(6):
             body, content_type = multipart_pdf()
@@ -234,40 +220,82 @@ def check_backend_identity(target: Target, admin: Admin, domain: str) -> None:
         other, _, _ = target.request("POST", "/api/documents/upload", source="127.0.0.3", body=body, headers={
             "authorization": f"Bearer {tokens[2]}", "content-type": content_type})
         ok = statuses[:5] == [200] * 5 and statuses[5] == 429 and other == 200
-        report(ok, "backend keys on the real client address",
+        report(ok, "uploads are limited by the real client address",
                f"127.0.0.2 with forged headers: {statuses}; 127.0.0.3: {other}")
     finally:
         for email in emails:
             try:
-                admin.run("delete-user", "--email", email)
+                operator.accounts("delete", "--email", email)
             except RuntimeError as exc:
                 report(False, f"delete {email}", str(exc))
 
 
-def check_auth_identity(target: Target) -> None:
+def check_verify_identity(target: Target) -> None:
     statuses = []
     for i in range(31):
-        status, _ = target.json("POST", "/auth/v1/verify", {"type": "magiclink", "token_hash": secrets.token_hex(28)},
+        status, _ = target.json("POST", "/api/auth/verify", {"token": secrets.token_urlsafe(32)},
                                 source="127.0.0.2", headers={"x-forwarded-for": f"198.51.100.{10 + i}"})
         statuses.append(status)
-    other, _ = target.json("POST", "/auth/v1/verify", {"type": "magiclink", "token_hash": secrets.token_hex(28)},
-                           source="127.0.0.3")
-    limited = [i for i, s in enumerate(statuses) if s == 429]
-    ok = bool(limited) and statuses[-1] == 429 and all(s != 429 for s in statuses[:limited[0]]) and other != 429
-    report(ok, "Auth limits verifications per real client address",
-           f"127.0.0.2: first 429 at request {limited[0] + 1 if limited else None} of 31, last={statuses[-1]}; "
-           f"127.0.0.3: {other}")
+    other, _ = target.json("POST", "/api/auth/verify", {"token": secrets.token_urlsafe(32)}, source="127.0.0.3")
+    ok = statuses == [400] * 30 + [429] and other == 400
+    report(ok, "verifications are limited by the real client address",
+           f"127.0.0.2 with forged headers: {statuses.count(400)}x400 then {statuses[30:]}; 127.0.0.3: {other}")
 
 
-def check_email_rate(target: Target, domain: str) -> None:
-    tag = secrets.token_hex(3)
-    statuses = []
-    for i in range(21):
-        status, _ = target.json("POST", "/auth/v1/otp", {"email": f"rate-{tag}-{i}@{domain}", "create_user": True},
-                                source="127.0.0.4")
-        statuses.append(status)
-    ok = statuses[:20] == [200] * 20 and statuses[20] == 429
-    report(ok, "email rate: 20 an hour", f"statuses={statuses}")
+def check_link_identity(target: Target) -> None:
+    domain = listed_domain()
+
+    def ask(i: int, source: str, forged: str) -> int:
+        status, _ = target.json("POST", "/api/auth/link", {"email": f"limit{i}@{domain}"}, source=source,
+                                headers={"x-forwarded-for": forged})
+        return status
+
+    statuses = [ask(i, "127.0.0.4", f"192.0.2.{10 + i}") for i in range(6)]
+    other = ask(6, "127.0.0.5", "192.0.2.10")
+    report(statuses == [403] * 5 + [429] and other == 403, "link requests are limited by the real client address",
+           f"127.0.0.4 with forged headers: {statuses}; 127.0.0.5: {other}")
+
+
+class Mailpit:
+    def __init__(self, url: str) -> None:
+        self.url = url.rstrip("/")
+
+    def count(self, query: str) -> int:
+        with urllib.request.urlopen(f"{self.url}/api/v1/search?query={urllib.parse.quote(query)}", timeout=10) as r:
+            return int(json.load(r)["messages_count"])
+
+
+def check_email_limits(target: Target, operator: Operator, mailpit: Mailpit, domain: str) -> None:
+    tag = f"limits{secrets.token_hex(3)}"
+    operator.sql("DELETE FROM app.sign_in_link")  # the rehearsal's own earlier requests
+    sources = iter(range(20, 250))
+
+    def ask(name: str) -> int:
+        # A client address of its own for every request: these limits are not per client.
+        status, _ = target.json("POST", "/api/auth/link", {"email": f"{tag}-{name}@{domain}"},
+                                source=f"127.0.1.{next(sources)}")
+        return status
+
+    minute = [ask("minute"), ask("minute")]
+    report(minute == [202, 429], "one email a minute per address, from any client", str(minute))
+
+    hour = []
+    for _ in range(6):
+        operator.sql("UPDATE app.sign_in_link SET created_at = created_at - interval '61 seconds' "
+                     f"WHERE email = '{tag}-hour@{domain}'")
+        hour.append(ask("hour"))
+    report(hour == [202] * 5 + [429], "five emails an hour per address, from any client", str(hour))
+
+    # 1 + 5 emails so far; fourteen more reach the total of twenty.
+    total = [ask(f"total{i}") for i in range(15)]
+    report(total == [202] * 14 + [429], "twenty emails an hour in total", str(total))
+    operator.restart_backend()
+    after = ask("restart")
+    report(after == 429, "the total holds across a backend restart", str(after))
+    time.sleep(2)
+    delivered = mailpit.count(tag)
+    report(delivered == 20, "the mail catcher holds exactly the accepted emails", str(delivered))
+    operator.sql(f"DELETE FROM app.sign_in_link WHERE email LIKE '{tag}-%'")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -276,25 +304,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--account-domain", required=True,
                         help="the domain of the test accounts; in production, one the operator controls")
-    parser.add_argument("--code-email", help="an existing account whose generated link is read for the code length")
-    parser.add_argument("--email-rate", action="store_true", help="rehearsal only, after an Auth restart")
+    parser.add_argument("--mailpit", help="rehearsal only: the mail catcher, for the email limits")
     args = parser.parse_args(argv)
-    if args.email_rate and args.project != "vendocasa-rehearsal":
-        parser.error("--email-rate sends real emails; it runs only in the rehearsal")
+    if args.mailpit and args.project != "vendocasa-rehearsal":
+        parser.error("--mailpit sends emails; it runs only in the rehearsal")
 
     target = Target(args.base_url)
-    admin = Admin(args.project)
+    operator = Operator(args.project)
     started = time.time()
-    check_anonymous(target, admin)
-    check_unserved(target)
-    check_settings(target)
-    check_disposable(target, admin)
-    if args.code_email:
-        check_code_length(admin, args.code_email)
-    check_backend_identity(target, admin, args.account_domain)
-    check_auth_identity(target)
-    if args.email_rate:
-        check_email_rate(target, args.account_domain)
+    check_page(target)
+    check_anonymous(target, operator)
+    check_disposable(target, operator)
+    check_session(target, operator, args.account_domain)
+    check_upload_identity(target, operator, args.account_domain)
+    check_verify_identity(target)
+    check_link_identity(target)
+    if args.mailpit:
+        check_email_limits(target, operator, Mailpit(args.mailpit), args.account_domain)
     print(f"{len(failures)} failed, in {time.time() - started:.0f} s", flush=True)
     return 1 if failures else 0
 
