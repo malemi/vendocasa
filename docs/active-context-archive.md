@@ -2,6 +2,25 @@
 
 Earlier snapshots of [the active context](active-context.md), newest first. Each is kept verbatim when the living context is rewritten. They record what was true at their date and are not startup context; the current state is in the active context.
 
+## 2026-11-30 — Before the merge into main
+
+Only the lines that the merge replaced; the rest of that snapshot stays in the living context.
+
+### State now
+
+- **Branch `self-host`** carries that work and the open product, and its CI passes. It is not deployed.
+- **Rehearsal.** The production definition runs on loopback as the project `vendocasa-rehearsal`. It passed the browser journeys, the deployment checks under production limits, the import of a synthetic semester, the dumps with a restore, and the searches for secrets, tokens, addresses and tax codes.
+- **Nothing is public on the new stack.** On 2026-11-30 Vercel still served the earlier site, and Railway answered that the earlier backend's application does not exist. Only the operator can close them for good.
+
+### Unresolved
+
+  - closing Vercel, and Railway if its project still exists.
+
+### Next
+
+- Final review of the merge candidate, then merge `self-host` into `main` and record what the old platforms serve.
+- With the operator-held inputs, cut over: import the OMI archive, publish the hostname, run the cap test, and reopen.
+
 ## 2026-11-30 — Before sign-in moved into the backend
 
 ### State now
