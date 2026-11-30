@@ -2,7 +2,7 @@
 
 Runs inside the backend image as a one-off container of the server deployment:
 
-    deploy/compose.sh vendocasa run --rm --no-deps -T backend python -m scripts.accounts list
+    deploy/compose.sh vendocasa-live run --rm --no-deps -T backend python -m scripts.accounts list
 
 Commands:
 - list: every account's ID, address, creation, last sign-in and live sessions.

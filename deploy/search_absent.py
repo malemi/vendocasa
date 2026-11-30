@@ -17,7 +17,7 @@ A token is 43 base64url characters standing alone, or any 43 in a row whose hash
 the database holds. Text is searched as it is and decoded: percent-encoding,
 quoted-printable and its line breaks, and the escapes of a quoted Python string,
 so that an email in a log is read as the recipient would. Tax codes are searched
-in either letter case.
+in either letter case, also with letters in place of digits (omocodia).
 
 Each search first finds values planted for it: lines in the backend's log, plain
 and encoded, and a row, deleted again, in omi.transactions, which has no zone and
@@ -44,10 +44,13 @@ HERE = Path(__file__).resolve().parent
 # Compose names its one-off containers vendocasa-..., and some names have 43 characters.
 TOKEN = re.compile(rb"(?<![A-Za-z0-9_-])(?!vendocasa-)[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
 RUN = re.compile(rb"[A-Za-z0-9_-]{43,}")
+HEX = re.compile(rb"[0-9A-Fa-f]+")  # geometries and digests; a token is never all hexadecimal
 PLANTED_LINE = re.compile(rb"(?m)^planted-[0-9a-f]{8} .*$")
 ADDRESS = re.compile(rb"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
-TAX_CODE = re.compile(rb"(?i)(?<![A-Z0-9])[A-Z]{6}[0-9]{2}[A-Z][0-9]{2}[A-Z][0-9]{3}[A-Z](?![A-Z0-9])")
-TAX_CODE_SQL = "(?<![A-Za-z0-9])[A-Za-z]{6}[0-9]{2}[A-Za-z][0-9]{2}[A-Za-z][0-9]{3}[A-Za-z](?![A-Za-z0-9])"
+# Letters, then digits or the letters that replace them, with the month's letter in its place.
+TAX_CODE_FORM = ("[A-Z]{6}[0-9LMNP-V]{2}[A-EHLMPRST][0-9LMNP-V]{2}[A-Z][0-9LMNP-V]{3}[A-Z]")
+TAX_CODE = re.compile(f"(?i)(?<![A-Z0-9]){TAX_CODE_FORM}(?![A-Z0-9])".encode())
+TAX_CODE_SQL = f"(?i)(?<![A-Z0-9]){TAX_CODE_FORM}(?![A-Z0-9])"
 PLANTED_NAME = "QIP1_AAAAAA00A00A000A.zip"  # as the Agenzia names an archive
 PATTERNS = {"token": TOKEN, "address": ADDRESS, "tax code": TAX_CODE}
 ROWS_SQL = (
@@ -127,9 +130,10 @@ def found(data: bytes, *names: str) -> int:
 def known_tokens(data: bytes, hashes: set[bytes]) -> int:
     """Any 43 characters in a row whose hash the database holds, whatever surrounds them."""
     count = 0
-    for reading in readings(data):
+    for reading in readings(data) if hashes else []:
         for run in RUN.findall(reading):
-            count += sum(hashlib.sha256(run[i:i + 43]).digest() in hashes for i in range(len(run) - 42))
+            if not HEX.fullmatch(run):
+                count += sum(hashlib.sha256(run[i:i + 43]).digest() in hashes for i in range(len(run) - 42))
     return count
 
 
