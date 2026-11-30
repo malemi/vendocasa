@@ -16,7 +16,10 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 project=${1:?usage: deploy/readback.sh <project>}
-containers=$(docker ps -q --filter "label=com.docker.compose.project=$project" | sort)
+# The last filter leaves out other containers of these images, which carry the
+# labels of the Compose project that built them.
+containers=$(docker ps -q --filter "label=com.docker.compose.project=$project" \
+  --filter "label=com.docker.compose.oneoff=False" | sort)
 if [ -z "$containers" ]; then
   echo "readback.sh: no running container in project $project" >&2
   exit 2

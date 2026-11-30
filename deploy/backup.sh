@@ -93,7 +93,9 @@ case "$mode" in
     image=$(compose images -q db | head -1)
     scratch="vendocasa-restore-test-$$"
     log "restoring $(basename "$daily") and $(basename "$change") into $scratch"
+    # Blank labels: the image's would make it look like a container of the project.
     docker run -d --rm --name "$scratch" --network none --read-only --cap-drop ALL \
+      --label com.docker.compose.project= --label com.docker.compose.service= \
       --security-opt no-new-privileges:true --tmpfs /tmp \
       --tmpfs /var/run/postgresql:uid=999,gid=999,mode=2775 --shm-size 256m --memory 1g \
       -e POSTGRES_PASSWORD=restore-test -e APP_DB_PASSWORD=restore-test "$image" > /dev/null

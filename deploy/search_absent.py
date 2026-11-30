@@ -80,11 +80,18 @@ class Project:
                             "-v", "ON_ERROR_STOP=1", "-c", statement)
 
     def containers(self) -> dict[str, str]:
+        # An image built by Compose carries its labels, so any container of that image has the
+        # project's; only Compose's own service containers have this last one.
         listing = subprocess.run(
             ["docker", "ps", "-a", "--filter", f"label=com.docker.compose.project={self.name}",
+             "--filter", "label=com.docker.compose.oneoff=False",
              "--format", '{{.ID}} {{.Label "com.docker.compose.service"}}'],
             capture_output=True, text=True, check=True).stdout
-        return {line.split()[1]: line.split()[0] for line in listing.splitlines() if line}
+        pairs = [line.split() for line in listing.splitlines() if line]
+        services = {service: cid for cid, service in pairs}
+        if len(services) != len(pairs):
+            raise RuntimeError(f"more than one container of a service in project {self.name}")
+        return services
 
     def logs(self, container: str) -> bytes:
         result = subprocess.run(["docker", "logs", container], capture_output=True, check=True)
