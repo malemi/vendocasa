@@ -13,7 +13,7 @@
   its archives after the person who downloads them).
 - The evidence paths: tokens and tax codes.
 
-A token is 43 base64url characters standing alone, or any 43 in a row whose hash
+A token is 43 base64url characters standing alone, with both letter cases, or any 43 in a row whose hash
 the database holds. Text is searched as it is and decoded: percent-encoding,
 quoted-printable and its line breaks, and the escapes of a quoted Python string,
 so that an email in a log is read as the recipient would. Tax codes are searched
@@ -42,7 +42,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 # Compose names its one-off containers vendocasa-..., and some names have 43 characters.
-TOKEN = re.compile(rb"(?<![A-Za-z0-9_-])(?!vendocasa-)[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
+# A random token mixes the letter cases; the 43-character hyphenated words of the OMI zone
+# descriptions are capitals only. The search by hash below still finds any real token.
+TOKEN = re.compile(rb"(?<![A-Za-z0-9_-])(?!vendocasa-)(?=[A-Za-z0-9_-]{0,42}[a-z])(?=[A-Za-z0-9_-]{0,42}[A-Z])"
+                   rb"[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")
 RUN = re.compile(rb"[A-Za-z0-9_-]{43,}")
 HEX = re.compile(rb"[0-9A-Fa-f]+")  # geometries and digests; a token is never all hexadecimal
 PLANTED_LINE = re.compile(rb"(?m)^planted-[0-9a-f]{8} .*$")
