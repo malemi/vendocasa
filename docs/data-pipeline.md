@@ -2,7 +2,7 @@
 
 ## Data Directory Layout
 
-On the server, the operator's archives are in `~/vendocasa-data/omi/`, a private folder outside the repository that the import service reads. In development, `DATA_DIR` names the folder (`./data`, relative to `backend/`, by default).
+On the server, the operator's archives are in the project's archive folder, a private folder that Git never tracks and that the import service reads: `~/vendocasa-data/omi/` unless `deploy/make_secrets.py --archives <folder>` names another ([deployment](deployment.md#importing-omi-data)). In development, `DATA_DIR` names the folder (`./data`, relative to `backend/`, by default).
 
 ```
 ~/vendocasa-data/omi/
@@ -214,12 +214,14 @@ A full import of 23 semesters (2010_S2 to 2025_S1), on an Apple Silicon machine:
 - ~3,750,000 quotation rows
 - ~45 minutes
 
+On the server, the `import` service took 24 minutes for two semesters (2025_S2 and 2026_S1, about 27,000 zones and 158,000 quotations each). The first semester's quotations took about 1.3 minutes; the second's, with the first already stored, took 21. The cause of that slowdown is not yet established. At that rate a full history takes many hours, so its cause is to be fixed before the earlier semesters are imported.
+
 ## Semiannual Update Workflow
 
 Every 6 months when new OMI data is published:
 
 1. Log in to the Agenzia delle Entrate portal with SPID, and download the new semester (see [data sources](data-sources.md))
-2. Rename the zip file to `omi_<year>_<semester>.zip`, so that its name carries no tax code, and put it in `~/vendocasa-data/omi/`
+2. Rename the zip file to `omi_<year>_<semester>.zip`, so that its name carries no tax code, and put it in the project's archive folder
 3. Run `deploy/import.sh vendocasa-live`. It refuses below 4 GiB of free disk
 4. The script imports semesters that have no completion record, and skips complete ones
 5. The new semester becomes the latest complete one for valuations once its transaction commits

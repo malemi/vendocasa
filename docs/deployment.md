@@ -41,7 +41,7 @@ The server runs with `log_error_verbosity=terse`, so a refused row, and the acco
 
 ### Importing OMI data
 
-The operator downloads the archives with SPID and puts them in `~/vendocasa-data/omi/`, a private folder outside the repository. An archive's own name carries a tax code, so each one is renamed to `omi_<year>_<semester>.zip`, such as `omi_2026_1.zip`; the semester that counts is the one inside it. Then:
+The operator downloads the archives with SPID and puts them in the project's archive folder: a private folder that Git never tracks, `~/vendocasa-data/omi/` unless `make_secrets.py --archives <folder>` names another (it is `OMI_ARCHIVES_DIR` in `compose.env`). The import takes every archive in that folder, so the folder holds only the semesters to import. A folder under the checkout's `data/` stays out of Git through the `data/**/*.zip` rule of `.gitignore`, but `git clean -dX` there would delete it. An archive's own name carries a tax code, so each one is renamed to `omi_<year>_<semester>.zip`, such as `omi_2026_1.zip`; the semester that counts is the one inside it. Then:
 
 ```bash
 deploy/import.sh vendocasa-live
