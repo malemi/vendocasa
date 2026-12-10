@@ -53,6 +53,22 @@ logger = logging.getLogger(__name__)
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
+# A newly loaded semester is not yet represented in PostgreSQL's statistics.
+# Group each key once instead of letting an anti-join rescan zones per quotation.
+QUOTATIONS_WITHOUT_ZONE = text("""
+    SELECT COALESCE(sum(quotation_count), 0)::bigint
+    FROM (
+        SELECT count(*) AS quotation_count
+        FROM (
+            SELECT link_zona, true AS is_quotation FROM omi.quotations WHERE semester = :semester
+            UNION ALL
+            SELECT link_zona, false AS is_quotation FROM omi.zones WHERE semester = :semester
+        ) AS source_rows
+        GROUP BY link_zona
+        HAVING bool_and(is_quotation)
+    ) AS unmatched
+""")
+
 
 class SemesterImportFailed(Exception):
     """The semester was rolled back; `rejected` lists rejected zone rows, if any."""
@@ -165,10 +181,8 @@ def import_semester(engine, semester: str, zip_path: Path) -> dict:
             copy_quotations(conn, quotations_text)
 
             without_zone = conn.execute(
-                text("SELECT count(*) FROM omi.quotations q WHERE q.semester = :s AND NOT EXISTS "
-                     "(SELECT 1 FROM omi.zones z WHERE z.link_zona = q.link_zona AND z.semester = q.semester)"),
-                {"s": semester},
-            ).scalar()
+                QUOTATIONS_WITHOUT_ZONE, {"semester": semester},
+            ).scalar_one()
             counts = {"zones_count": inserted, "quotations_count": quotations_count,
                       "quotations_without_zone": without_zone, "placemarks_skipped": skipped}
             conn.execute(

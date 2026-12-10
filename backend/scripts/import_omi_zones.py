@@ -12,6 +12,8 @@ import re
 from pathlib import Path
 
 from lxml import etree
+from shapely import make_valid, union_all
+from shapely.errors import GEOSException
 from shapely.geometry import MultiPolygon, Polygon
 from sqlalchemy import text
 
@@ -144,6 +146,30 @@ def _parse_polygon(polygon_el) -> Polygon | None:
         return None
 
 
+def _polygon_parts(geometry):
+    """Keep polygon coverage, not the lines or points left by a repair."""
+    if isinstance(geometry, Polygon):
+        if not geometry.is_empty:
+            yield geometry
+    elif hasattr(geometry, "geoms"):
+        for part in geometry.geoms:
+            yield from _polygon_parts(part)
+
+
+def _merge_placemarks(geometries: list[MultiPolygon]) -> MultiPolygon:
+    if len(geometries) == 1:
+        return geometries[0]
+    distinct = {geometry.normalize(): geometry for geometry in geometries}
+    if len(distinct) == 1 and geometries[0].is_valid and not geometries[0].is_empty:
+        return geometries[0]
+    polygons = {polygon.normalize(): polygon for geometry in distinct.values() for polygon in geometry.geoms}
+    repaired = [part for polygon in polygons.values() for part in _polygon_parts(make_valid(polygon))]
+    merged = union_all(repaired)
+    if merged.is_empty:
+        raise ValueError("Repeated placemarks have no polygonal area")
+    return MultiPolygon(list(_polygon_parts(merged)))
+
+
 def collect_zone_rows(kml_dir: str, semester: str, zone_lookup: dict) -> tuple[list[dict], int]:
     """Parse every KML file in `kml_dir` into zone rows ready to insert.
 
@@ -154,7 +180,9 @@ def collect_zone_rows(kml_dir: str, semester: str, zone_lookup: dict) -> tuple[l
     kml_files = sorted(Path(kml_dir).glob("*.kml"))
     logger.info(f"Found {len(kml_files)} KML files in {kml_dir}")
 
-    rows: list[dict] = []
+    rows: dict[str, dict] = {}
+    geometries: dict[str, list[MultiPolygon]] = {}
+    sources: dict[str, set[str]] = {}
     skipped = 0
     # Build reverse index: link_zona -> zone_info (for older KMLs with direct LINKZONA)
     lz_reverse = {v["link_zona"]: v for v in zone_lookup.values() if v.get("link_zona")}
@@ -176,7 +204,11 @@ def collect_zone_rows(kml_dir: str, semester: str, zone_lookup: dict) -> tuple[l
                     skipped += 1
                     continue
 
-            rows.append({
+            geometries.setdefault(link_zona, []).append(pm["geometry"])
+            sources.setdefault(link_zona, set()).add(kml_path.name)
+            if link_zona in rows:
+                continue
+            rows[link_zona] = {
                 "link_zona": link_zona,
                 "zone_code": zone_info.get("zone_code", ""),
                 "fascia": zone_info.get("fascia", ""),
@@ -185,26 +217,34 @@ def collect_zone_rows(kml_dir: str, semester: str, zone_lookup: dict) -> tuple[l
                 "province_code": zone_info.get("province_code", ""),
                 "zone_description": zone_info.get("zone_description", ""),
                 "semester": semester,
-                "wkt": pm["geometry"].wkt,
-                "source_file": kml_path.name,
-            })
+            }
+
+    for link_zona, row in rows.items():
+        row["source_file"] = ", ".join(sorted(sources[link_zona]))
+        try:
+            row["wkt"] = _merge_placemarks(geometries.pop(link_zona)).wkt
+        except (GEOSException, ValueError) as exc:
+            row["merge_error"] = f"Cannot merge placemarks: {exc}"[:300]
 
     if skipped:
         logger.warning(f"Skipped {skipped} KML placemarks with no matching ZONE CSV entry")
-    return rows, skipped
+    return list(rows.values()), skipped
 
 
 def insert_zone_rows(conn, rows: list[dict]) -> tuple[int, list[dict]]:
     """Insert zone rows on `conn` inside its current transaction.
 
-    Each row runs in a savepoint, so one bad geometry does not hide the others:
-    every rejected row is collected with its file, zone and error. The caller
-    decides what a rejection means; the importer rolls the semester back.
+    Rows with a failed merge are reported without inserting. Each other row
+    runs in a savepoint, so one bad geometry does not hide the others: each
+    rejection includes its file, zone and error. The importer rolls the semester back.
     Returns (inserted, rejected).
     """
     inserted = 0
     rejected: list[dict] = []
     for row in rows:
+        if "merge_error" in row:
+            rejected.append({"file": row["source_file"], "link_zona": row["link_zona"], "error": row["merge_error"]})
+            continue
         params = {k: v for k, v in row.items() if k != "source_file"}
         savepoint = conn.begin_nested()
         try:

@@ -1,5 +1,5 @@
 ---
-status: in_progress
+status: active
 ---
 
 # Reconcile OMI geometry and load the available history
@@ -14,6 +14,12 @@ The OMI history brief owns the import, validation, and backup work. The lead own
 2. Resolve and group perimeters by LinkZona across placemarks. Preserve polygon coverage and holes, discard redundant polygon copies, and union intersecting pieces without creating invalid or empty geometry. Keep metadata and diagnostic source filenames. Leave ordinary single placemarks on their current path unless evidence warrants changing it.
 3. Remove the demonstrated throughput bottleneck. If the cause is per-row subtransactions, batch zone writes under bounded savepoints and isolate data errors in failing batches while keeping semester atomicity. If measurement points elsewhere, record the cause and review the specific fix before implementation. Do not mask failures or drop checks for speed.
 4. Extend the existing real-PostGIS import tests for repeated placemarks, distinct geometry, holes, and rollback. Run the locked backend tests with PostGIS and repeat the import through the operator's entry point against copied or hard-linked, safely named archives. Independently validate geometry coverage and the exact missing-zone counts. The first integration review checks both fixes and the timings before any production change.
+
+### Reviewed throughput diagnosis
+
+The unmodified sequential run copies 157,612 and 157,672 quotation rows in 2.74 and 3.87 seconds, respectively. It spends 1.00 second counting missing perimeters in the first semester and exceeds 63 seconds in the same count in the second before the diagnostic cancellation. PostgreSQL's one-semester statistics estimate one row from each side for the new semester and give the anti-join an inner scan by semester, with LinkZona as a join filter. The reviewed fix aggregates a tagged union of the two inputs by LinkZona instead. This preserves quotation multiplicity without repeatedly visiting the zone table. Per-row diagnostics and semester transaction boundaries stay unchanged.
+
+The independent KML review finds 21 repeated placemark zones across three municipalities in 2025_S2. Two have coverage missing from the first placemark alone. Coordinate sequences differ in a third zone without changing its coverage.
 
 ## Second milestone: rehearsal and production
 
