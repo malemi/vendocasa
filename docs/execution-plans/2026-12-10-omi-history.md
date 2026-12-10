@@ -1,0 +1,27 @@
+---
+status: in_progress
+---
+
+# Reconcile OMI geometry and load the available history
+
+## Approved scope and ownership
+
+The OMI history brief owns the import, validation, and backup work. The lead owns the code, rehearsal, and deployment. The existing import modules, PostGIS publication contract and deployment scripts are the starting point. The valuation rules and all non-OMI production state stay out of scope.
+
+## First milestone: correctness and throughput
+
+1. Measure the unmodified importer on the two latest archives in an isolated PostGIS database. Time geometry collection, zone writes, quotation COPY and the count of quotations without zones separately. Establish which step regresses and why before choosing its fix.
+2. Resolve and group perimeters by LinkZona across placemarks. Preserve polygon coverage and holes, discard redundant polygon copies, and union intersecting pieces without creating invalid or empty geometry. Keep metadata and diagnostic source filenames. Leave ordinary single placemarks on their current path unless evidence warrants changing it.
+3. Remove the demonstrated throughput bottleneck. If the cause is per-row subtransactions, batch zone writes under bounded savepoints and isolate data errors in failing batches while keeping semester atomicity. If measurement points elsewhere, record the cause and review the specific fix before implementation. Do not mask failures or drop checks for speed.
+4. Extend the existing real-PostGIS import tests for repeated placemarks, distinct geometry, holes, and rollback. Run the locked backend tests with PostGIS and repeat the import through the operator's entry point against copied or hard-linked, safely named archives. Independently validate geometry coverage and the exact missing-zone counts. The first integration review checks both fixes and the timings before any production change.
+
+## Second milestone: rehearsal and production
+
+1. Measure database growth, scratch space, WAL, the new dump and the second database needed for a restore test. Check free disk before each rehearsal or production batch. Rehearse all 25 archives in isolation, using bounded batches if one full rehearsal cannot fit. Compare keys or counts against a separate ZIP/CSV/KML read for each semester and verify quote-only zones and the latest complete semester. If production plus working and backup headroom cannot fit, do not start a production backfill.
+2. Rehearse replacing the already recorded 2025_S2 semester using its reviewed transaction and original archive. An explicit single-semester CLI selection may expose that existing replacement path, without changing ordinary skip behavior. Confirm failed replacement leaves previous data current and successful replacement leaves other semesters untouched.
+3. Build the candidate backend image on the existing deployment path, exercise it in rehearsal and record its image ID and the checks. Reconcile the durable docs with the verified candidate, run documentation review and obtain separate final approval for the exact artifact and release procedure before any live change.
+4. When space permits, deploy the approved image without reloading the proxy or resetting the OMI schema. Replace the affected semester and import the earlier archives using the operator's archive folder and existing release worktree. Record the live archive and API readback, on-change backup and restore comparison. Reconcile live facts and finish the documentation closure before advancing the baseline. Keep private operational details and archive identities out of tracked documentation.
+
+## Recovery
+
+Every semester publishes in a transaction. Before rotating backups, preserve the immediately prior on-change dump by private hard link outside the rotation directory. Rehearse restoring it to scratch and retain the link until the replacement backup passes the restore comparison. Record completed batches; reruns skip completed semesters while leaving failed ones retryable. If a replacement fails, leave the prior complete semester current. If a released software regression requires restoring prior geometry, run the prior reviewed image as a one-off import job and call its existing import_semester() directly for the affected archive so the already-complete semester is replaced atomically. Rehearse that command on scratch before live use; the ordinary old import CLI skips completed semesters. If a production capacity check fails, leave production unchanged and record the missing capacity.
