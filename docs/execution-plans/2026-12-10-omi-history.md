@@ -1,5 +1,5 @@
 ---
-status: active
+status: blocked
 ---
 
 # Reconcile OMI geometry and load the available history
@@ -31,3 +31,16 @@ The independent KML review finds 21 repeated placemark zones across three munici
 ## Recovery
 
 Every semester publishes in a transaction. Before rotating backups, preserve the immediately prior on-change dump by private hard link outside the rotation directory. Rehearse restoring it to scratch and retain the link until the replacement backup passes the restore comparison. Record completed batches; reruns skip completed semesters while leaving failed ones retryable. If a replacement fails, leave the prior complete semester current. If a released software regression requires restoring prior geometry, run the prior reviewed image as a one-off import job and call its existing import_semester() directly for the affected archive so the already-complete semester is replaced atomically. Rehearse that command on scratch before live use; the ordinary old import CLI skips completed semesters. If a production capacity check fails, leave production unchanged and record the missing capacity.
+
+## Verified importer and single-semester release
+
+- The backend suite passes 417 tests, including the PostGIS publication cases. CI passes on the released code revision.
+- The exact release image imports both recent archives through the deployment wrapper. Counts and checksums match. The rollback rehearsal replaces only 2025_S2 with the prior image, then the candidate restores the coverage of all 21 repeated source zones.
+- Production uses the reviewed image. The 2025_S2 replacement preserves the 2026_S1 completion record and matches the independent source coverage for all 21 zones. The fresh backup restores to the same counts in 10 tables, without sign-in links or sessions. The prior dump is preserved outside rotation.
+- The historical backfill is a separate outstanding release. Production still serves only the two latest semesters. The full history and its backup and restore do not fit in the available disk space.
+
+## Historical rehearsal and remaining capacity
+
+The other 23 semesters pass isolated PostGIS rehearsal with the corrected importer, matching 621,072 zone rows and 3,752,783 quotations in the independent census. All 75,123 quotations without a perimeter and their zone keys match. The database sizes from the isolated batches total approximately 6.27 GiB before removing the repeated database overhead. Both recent semesters pass the exact-image rehearsal and remain live.
+
+The only remaining production work is to add the historical semesters, verify their publication, and take and restore-test the new backup. Allow about 24 GiB of available disk space for live table growth, the old and new dump, the restore copy, scratch space, WAL and operating margin. The current disk cannot support that peak. The safely named archives are staged as private hard links without moving or copying the originals.

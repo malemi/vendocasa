@@ -11,13 +11,13 @@ On the server, the operator's archives are in the project's archive folder, a pr
                            #   - ~7,900 KML files (one per municipality)
 ```
 
-A folder may hold several semesters. Archives with identical content are imported once; if a semester's archives differ, that semester fails and is not imported (`scripts/import_omi.py`).
+A folder may hold several semesters. For a semester not yet complete, the importer loads identical archives once and refuses conflicting ones. For a completed semester, the Python CLI skips the load. The deployment wrapper still checks that each input archive's checksum appears in a completion record.
 
 ## Zip File Naming
 
 Convention from the Agenzia: `QIP[progressive]_[CodiceFiscale].zip`. The name carries the tax code of the person who downloaded the archive, and the importer writes the file's name into the completion record and the log. So the archive is renamed on arrival to `omi_<year>_<semester>.zip`, such as `omi_2026_1.zip`, and `deploy/import.sh` refuses any other name.
 
-The importer never reads the semester from the archive's name, but from its CSV names: `QI_[YYYY][S]_VALORI.csv` where YYYY=year, S=1 or 2.
+The importer reads the semester from an archive member's CSV name, not the archive's name. Either `QI_[YYYY][S]_VALORI.csv` or `QI_[YYYY][S]_ZONE.csv` supplies it, where YYYY is the year and S is 1 or 2.
 
 ## Import Flow
 
@@ -44,7 +44,7 @@ discover_and_import_all(DATA_DIR, DATABASE_URL)
     +-- 1. Scan data dir for *.zip files
     |
     +-- 2. For each zip, read its file list and take the semester from a CSV name
-    |       Pattern: QI_[YYYY][S]_VALORI.csv
+    |       Pattern: QI_[YYYY][S]_VALORI.csv or QI_[YYYY][S]_ZONE.csv
     |       Result: "YYYY_S1" or "YYYY_S2"; an archive without one is a failure
     |
     +-- 3. Skip semesters recorded complete in omi.semester_import
@@ -57,13 +57,13 @@ discover_and_import_all(DATA_DIR, DATABASE_URL)
     |
     +-- 5. Parse, before touching the database:
     |       ZONE CSV -> lookup dict for KML -> LinkZona resolution
-    |       KML polygons (3 formats, see below) -> zone rows with their source file
+    |       KML polygons (3 formats, see below) -> one row per LinkZona with source files
     |       VALORI CSV -> cleaned COPY text
     |
     +-- 6. ONE transaction per semester:
     |       advisory lock on the semester
     |       delete the semester's zones, quotations and completion record
-    |       insert the zones (each row in a savepoint; any rejected row fails the semester)
+    |       insert the zones (each insert in a savepoint; any rejection fails the semester)
     |       COPY the quotations (any error fails the semester)
     |       write the completion record: counts, quotations without a zone, archive SHA-256
     |       A failure rolls everything back; the previous data stays current
@@ -77,7 +77,7 @@ A failed semester is logged with its reason, and every rejected zone row with it
 
 `omi.semester_import` holds one row per complete semester. The API, the agent tools and `/api/semesters` use only these semesters, explicitly requested ones included.
 
-Some zones in the quotation CSVs have no KML perimeter. Their quotations are legitimate and are counted as `quotations_without_zone`, not failed. A loaded semester passes when it has zones and quotations and every geometry is valid. Migration 0005 writes a record for any semester that was loaded before it, with the same test. `scripts/validate_semesters.py` prints the same report read-only, and exits with status 1 when the latest loaded semester fails.
+Some zones in the quotation CSVs have no KML perimeter. Their unmatched quotations are legitimate and count toward `quotations_without_zone`. The importer groups the current semester's zone and quotation rows by LinkZona and counts every quotation in groups without a zone. The grouped scan does not depend on PostgreSQL having statistics for the new semester. A loaded semester passes when it has zones and quotations and every geometry is valid. Migration 0005 writes a record for any semester that was loaded before it, with the same test. `scripts/validate_semesters.py` prints the same report read-only, and exits with status 1 when the latest loaded semester fails.
 
 ## Semester Detection
 
@@ -168,7 +168,8 @@ Each KML Placemark contains one or more `<Polygon>` elements (possibly wrapped i
 1. For each `<Polygon>`, the `outerBoundaryIs` ring is the shell and every `innerBoundaryIs` ring is a hole. Coordinates are `lng,lat,alt` triplets; rings are closed when needed.
 2. Build one Shapely `Polygon(shell, holes)` per `<Polygon>`.
 3. Combine the polygons of the placemark into a `MultiPolygon`.
-4. On INSERT, wrap with PostGIS safety functions:
+4. Group placemarks by resolved LinkZona. Identical valid copies keep one geometry. For repeated placemarks with different or invalid geometry, repair the individual polygons and union their polygonal coverage. Holes stay empty unless another polygon covers them. A repeated zone with no polygonal coverage or a merge error is reported with its LinkZona and source KML files and rejects the semester.
+5. On INSERT, wrap with PostGIS safety functions:
    ```sql
    ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_GeomFromText(:wkt, 4326)), 3))
    ```
@@ -185,17 +186,17 @@ Some KMLs (notably Bolzano/South Tyrol municipalities with German characters) co
 3. On `XMLSyntaxError`, decodes as UTF-8 with `errors="replace"` and re-parses
 4. A file that still cannot be parsed is logged and skipped
 
-A placemark whose municipality and zone have no row in the ZONE CSV is skipped and counted (`placemarks_skipped`). A placemark with no code at all (no `LINKZONA`, `CODCOM` or `CODZONA`, and no zone in its name), one without a usable polygon, and a zone that comes a second time are dropped without being counted. None of these stops the semester from being recorded complete, as long as one zone is stored: the log shows the skipped files and the count, and the completion record holds the number of zones stored.
+A placemark whose municipality and zone cannot be resolved to a valid LinkZona through the ZONE CSV adds to the aggregate `placemarks_skipped` count. A placemark with no code at all (no `LINKZONA`, `CODCOM` or `CODZONA`, and no zone in its name), or one without a usable polygon, is dropped without being counted. Neither skip stops a semester with otherwise acceptable data from being recorded complete. The completion record holds the number of zones stored.
 
 ## Zone Insert with Savepoints
 
-Inside the semester's transaction, each zone row is inserted in its own savepoint (`insert_zone_rows`). A failing row is rolled back and recorded, so every rejected row is reported at once. Any rejection then fails, and rolls back, the whole semester.
+The importer reports rows with failed geometry merges without sending them to PostgreSQL. Inside the semester's transaction, each other zone row is inserted in its own savepoint (`insert_zone_rows`). A failing insert is rolled back and recorded, so every rejected row is reported at once. Any rejection then fails and rolls back the whole semester.
 
 ## Idempotency
 
 - **Semester check**: a semester is imported when it has no completion record.
 - **Replacement**: the semester's existing zones, quotations and record are deleted in the same transaction that writes the new ones, so a retry never duplicates.
-- **Duplicate zips**: a semester found in several archives is imported only when the archives are byte-identical (same SHA-256).
+- **Duplicate zips**: an incomplete semester found in several archives is imported only when the archives are byte-identical (same SHA-256).
 
 ## Post-Import
 
@@ -207,14 +208,9 @@ VACUUM ANALYZE omi.quotations;
 
 This updates query planner statistics and reclaims dead tuple space.
 
-## Reference figures
+## Storage requirements
 
-A full import of 23 semesters (2010_S2 to 2025_S1), on an Apple Silicon machine:
-- ~620,000 zone polygons
-- ~3,750,000 quotation rows
-- ~45 minutes
-
-On the server, the `import` service took 24 minutes for two semesters (2025_S2 and 2026_S1, about 27,000 zones and 158,000 quotations each). The first semester's quotations took about 1.3 minutes; the second's, with the first already stored, took 21. The cause of that slowdown is not yet established. At that rate a full history takes many hours, so its cause is to be fixed before the earlier semesters are imported.
+The archive set from 2010_S2 through 2025_S1 contains 23 semesters, about 621,000 perimeters by zone and semester and 3.75 million quotation rows after deduplication. The import needs space for the extracted archive, stored tables and indexes, and the write-ahead log. Before a backfill, also budget for a new on-change dump alongside the existing dump and a second database for its restore test. The start-of-run disk floors in [deployment](deployment.md) do not estimate the growth of a backfill.
 
 ## Semiannual Update Workflow
 

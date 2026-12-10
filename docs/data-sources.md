@@ -233,6 +233,7 @@ For this tool, transactions are entered manually via the API endpoints (`POST/GE
 4. **Decimal separator** -- raw Agenzia CSVs use comma (`,`) as decimal separator
 5. **CSV encoding** -- most CSVs are UTF-8, but some older semesters use Latin-1/ISO-8859-1
 6. **Trailing semicolons** -- CSV rows end with `;` creating an empty final column
-7. **Duplicate zip files** -- some semesters appear in more than one zip. Identical archives are imported once; differing archives fail that semester
+7. **Duplicate zip files** -- some semesters appear in more than one zip. If a semester is not yet complete, identical archives are imported once and differing archives fail that semester.
 8. **Duplicate CSV rows** -- some semesters (e.g. 2014_S2) have ~46 duplicate quotation rows; handled via deduplication before COPY
 9. **Quotations without zones** -- not every LinkZona in the VALORI CSV has a corresponding KML polygon (no FK constraint enforced)
+10. **Repeated placemarks** -- a LinkZona can appear in more than one placemark. Some are copies, and others add coverage to the zone. The importer combines them into one geometry.

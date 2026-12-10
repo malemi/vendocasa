@@ -16,7 +16,7 @@ Scope: Routing index for VendoCasa's durable system, valuation, data, deployment
 - [Legal](legal.md): licensing and data-use constraints.
 - [Harness backlog](harness-backlog.md): documentation-harness gaps and the reviewed verdicts for oversized documents.
 
-Dated work briefs belong in `briefs/` and execution plans in `execution-plans/`. Like the earlier private working files in `brief/` and `plans/`, they are internal working documents: kept on disk, ignored by git, and not published. Test-audit decision records belong in `test-audits/`.
+Dated work briefs belong in `briefs/` and execution plans in `execution-plans/`. These directories are ignored by default, as are the earlier private working files in `brief/` and `plans/`. An execution plan published in a separate commit to show review order contains no private working evidence or host details. Test-audit decision records belong in `test-audits/`.
 
 - [Test audit 2026-11-25](test-audits/2026-11-25-open-product.md): keep, rewrite, merge and retire decisions for the backend tests in the open-product workstream, and the evidence from real services.
 - [Test audit 2026-11-30](test-audits/2026-11-30-everything-on-this-server.md): decisions for the tests that the server's own sign-in changes or ends, and the evidence for the new ones.
