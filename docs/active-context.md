@@ -43,9 +43,10 @@ Scope: Current repository state, unresolved verification limits, and immediate n
 - **Earlier semesters.** Only the latest two are imported. Two importer defects must be fixed before the other 23 archives are imported:
   - a zone drawn as several unnamed placemarks keeps only the first ([data pipeline](data-pipeline.md)), which cuts 21 zones of 2025_S2, in three municipalities;
   - the quotation insert slows down by more than ten times on the second semester, for a reason not yet established.
+- **Slow geocoding.** On 2026-12-10 a direct valuation through the public hostname took 81 seconds, because the Photon geocoder timed out six times; Nominatim answered the server in 0.3 seconds.
 - **Not checked.** The 92 and 90 quotations without a zone are not compared zone by zone with the archives.
 - **Python dependency audit.** `pip-audit` is refused by the permission system and has not run. A direct query of the OSV database for 54 pinned packages, of which the 50 in `backend/requirements.lock` are a subset, returned no advisories. It went around the refusal, so the operator decides whether it stands as the audit.
-- **Vercel's project** is still connected to the repository and serves only files of the public repository; only the operator can close it.
+- **Old platforms.** Since at least 2026-12-10, the earlier Vercel address answers 404 `DEPLOYMENT_NOT_FOUND` on every path, and Railway's answers that the application does not exist. Whether Vercel's project is still connected to the repository shows only in the operator's account.
 - **Sign-in, left open.**
   - A link opened in a tab that is signed in to another account replaces that account without asking.
   - A refused link's reason shows only after the cookie banner is accepted.
@@ -56,5 +57,5 @@ Scope: Current repository state, unresolved verification limits, and immediate n
 
 ## Next
 
-- The operator's decisions: the valuation method, the Python audit, closing Vercel's project.
+- The operator's decisions: the valuation method, the Python audit, and closing Vercel's project if it is still connected.
 - Fix the two importer defects. Then rehearse the import of the earlier semesters with the separate count, and import them in production.
